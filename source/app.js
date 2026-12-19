@@ -44,7 +44,10 @@ const host = {
     $('#landing').hidden = true; $('#hostView').hidden = false;
     const url = `${location.origin}${location.pathname}?r=${code}${new URLSearchParams(location.search).get('peer') ? '&peer=' + new URLSearchParams(location.search).get('peer') : ''}${new URLSearchParams(location.search).get('relay') ? '&relay=' + new URLSearchParams(location.search).get('relay') : ''}`;
     $('#roomCode').textContent = code; $('#joinUrl').textContent = url; $('#joinUrl').href = url;
-    try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag(4, 0); } catch {}
+    try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag(4, 0); $('#qrBigImg').innerHTML = q.createSvgTag(8, 0); } catch {}
+    $('#qrBigCode').textContent = code;
+    const showQr = () => ($('#qrBig').hidden = false);
+    $('#qrBtn').onclick = showQr; $('#qr').onclick = showQr; $('#qrBig').onclick = () => ($('#qrBig').hidden = true);
     this.settings = { selfOn: true, distComp: true, mode: 'room', ...store.get('sm2-settings', {}) };
     $('#selfOn').checked = this.settings.selfOn; $('#distComp').checked = this.settings.distComp;
     // 这台电脑自己也是一台喇叭
@@ -615,3 +618,4 @@ if (room) {
   $('#goJoin').onclick = () => { const c = $('#codeIn').value.trim().toUpperCase(); if (c) location.search = '?r=' + c + (qs.get('peer') ? '&peer=' + qs.get('peer') : '') + (qs.get('relay') ? '&relay=' + qs.get('relay') : ''); };
 }
 window.smH = host;
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

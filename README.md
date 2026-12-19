@@ -1,86 +1,89 @@
-# SoundMesh 独立网页版（支持电脑实时音源）
+# SoundMesh
 
-整个应用就一个 `index.html` 文件。放到任意 HTTPS 静态网站托管上就能用，你的电脑不用跑任何服务器。
+**中文** | [English](#english)
 
-## 上线方法（二选一，都免费）
+把电脑、手机、平板变成一套**同步播放的音响**：电脑放什么，所有设备就同时、无损地一起放。
+不用装软件，不用账号，打开网页、扫二维码就能用。
 
-**方法 A：GitHub Pages（长期使用推荐）**
-1. 登录 GitHub，新建一个仓库，名字随意，比如 `soundmesh`，设为 Public。
-2. 在仓库页面点 **Add file → Upload files**，上传 `index.html`，然后点 Commit。
-3. 进入仓库的 **Settings → Pages**，Source 选 `Deploy from a branch`，分支选 `main` / `(root)`，保存。
-4. 等一两分钟，网址是 `https://你的用户名.github.io/soundmesh/`。
+👉 **开始使用：https://alloong.github.io/soundmesh/**
 
-**方法 B：Netlify Drop（最快）**
-1. 打开 https://app.netlify.com/drop
-2. 把整个文件夹拖进去，马上就会得到一个 `https://xxxx.netlify.app` 网址。注册账号后这个网址才能长期保留。
+## 特色
 
-> 必须用 HTTPS 网址打开。浏览器只在 HTTPS 下才允许共享电脑声音。
+- **连得稳**：主通道和备用通道同时尝试，谁先连上就用谁；一定要收到控制端的回应才算连上，单向不通会自动换线；断线 5 秒内自动重连。
+- **声音无损**：48kHz / 16 位，不压缩、不加任何音效或压限。两台设备的时钟快慢差，只在最安静的地方加减一个采样点，其余采样点原封不动。
+- **对得齐**：每个采样点都排在同一个时间播放，设备之间误差通常在 1 毫秒以内。
+- **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
+- **摆位置**：在画布上把设备拖到实际位置，可选“房间”或“桌面”两种比例；没校准时会按距离自动补偿。
 
-## 使用
+## 怎么用
 
-1. 电脑用 **Chrome 或 Edge** 打开网址，点「创建房间」。
-2. 手机扫屏幕上的二维码，点「加入并启用声音」。
-3. 在曲目列表里选：
-   - **电脑实时音源**：点「开始共享电脑声音」。
-     - 放 YouTube Music（网页）：在弹窗里选「标签页」→ 选那个网页 → 打开「同时共享标签页音频」。
-     - 放 Spotify 这类桌面软件：选「整个屏幕」→ 打开「同时共享系统音频」。这个选项只有 Windows 上有。
-   - **演示曲 / 节拍器**：内置音频，不用文件。
-   - **添加音频文件**：文件存在电脑浏览器里，手机会自动从电脑下载。
-4. 画布、协同/分工模式、规则、延迟微调和之前的版本一样。
+1. **电脑**用 Chrome 或 Edge 打开 https://alloong.github.io/soundmesh/，按「用这台电脑开房间」。
+2. **手机、平板**扫屏幕上的二维码（或按右上角「📱 扫码加入」放大），按「**加入并开启声音**」。
+   手机画面会显示 5 个步骤（连上 → 确认 → 对时 → 声音 → 接收），哪一步卡住一看就知道。
+3. 电脑按「**共享电脑声音**」，选正在放歌的分页，并打开「**同时共享分页音频**」。
+4. 在左上角把设备拖到实际位置；想要更准就用右下角的「**开始校准**」（录音设备放在你听的位置，约 1–2 分钟，期间请保持安静）。
 
-## 让所有设备同时出声：自动校准
+### 小提示
 
-控制端右侧有一个「🎯 自动校准」：
-1. 「录音设备」选一个有麦克风的设备（这台电脑，或者某台手机），把它放在 👑 听众位。
-2. 点「开始校准」，第一次要允许麦克风权限。
-3. 各设备会轮流发出“啾”声，每台 3 次。录完后会自动算出每台设备快了还是慢了多少毫秒，填进它的「延迟微调」。不满意的话可以点「撤销」。
+- 所有设备最好连同一个 Wi-Fi；播放时手机屏幕保持亮着、留在网页里。
+- 不想看到 Chrome 的「正在共享」提示条：安装 [`extension/`](extension) 里的 SoundMesh 扩展（[下载 zip](soundmesh-extension.zip)），在影片分页按扩展图标送声音。
+- 有问题时按控制端右下角的「📋 诊断资料」，把内容复制给开发者。
 
-蓝牙音箱、不同手机扬声器的固定延迟，都可以这样统一。校准期间音乐会自动静音几秒。
+## 项目结构
 
-## 安装成 App、防锁屏
+| 位置 | 内容 |
+|---|---|
+| `index.html` | 网站本体（由 `source/` 自动生成的单一文件） |
+| `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`app.js` 界面 |
+| `extension/` | Chrome 扩展（不出现共享提示条、视频画面延后） |
+| `v1/`、`source/v1/` | 旧版（含歌词、乐团分声部等功能），保留备查 |
+| `android/` | 旧版的安卓 App（让手机当控制端），打开的是 `v1/` |
 
-- 手机用 Chrome 打开网址，在菜单里选「添加到主屏幕」或「安装应用」，之后就能像 App 一样从桌面打开。
-- 播放节点会自动保持屏幕常亮，防止锁屏断音。如果提示「未开启」，点一下页面任意位置。
-- 手机切到后台或锁屏后，控制端的设备卡片上会显示红色警告。
+重新生成网站：`python3 source/build.py`（会覆盖根目录的 `index.html`）。
 
-## 连接更稳：双通道
+---
 
-- 设备之间配对有两条路：主通道（PeerJS 服务器），和备用通道（Trystero，经过多个公共 Nostr 中继）。
-- 手机 6 秒内连不上主通道，会自动改走备用通道，设备卡片上会标出「备用通道」。
-- 连上之后，音频都是设备之间直接传的，两条通道的音质和延迟一样。
+<a id="english"></a>
 
-## 移动音效
+# SoundMesh (English)
 
-在「模式与规则」里选「🌀 移动音效」：
-- **环绕**：一个虚拟声源绕着听众转圈。
-- **扫射**：虚拟声源从左到右来回移动。
-- 离虚拟声源越近的设备越响，画布上紫色的 🔊 就是它现在的位置。
-- 可以调速度和强度。设备分散摆在听众四周（前后左右都有）效果最明显。
+[中文](#soundmesh) | **English**
 
-## 实时拆声部
+Turn your computer, phones and tablets into **one synchronized speaker system**: whatever the computer plays, every device plays at the same moment, losslessly.
+No apps, no accounts. Open a web page, scan a QR code, done.
 
-在实时音源面板勾选「🎚 实时拆声部」，电脑会把正在播放的声音实时拆成 **人声 / 鼓 / 贝斯 / 伴奏** 四条，然后按「声音分工」规则分给各设备：人声给正前方的设备，贝斯给低音设备，其余从左到右分。
-这是浏览器里实时运行的简化算法（中置提取 + 谐波/打击分离），分得没有专业 AI 分离那么干净；电脑 CPU 占用大约增加 15~20%。
+👉 **Start here: https://alloong.github.io/soundmesh/**
 
-## 分工检查
+## Highlights
 
-在「🎯 校准与检查」里点「开始分工检查」（要先在播放音乐），各设备会轮流单独出声，麦克风录下来分析每台**实际**放的是低音、人声中频、打击还是高频，结果会显示在表格和画布上。
+- **Reliable connection**: the main and backup channels are tried at the same time and the first to connect wins. A device only counts as connected after the host replies, so one-way links are detected and replaced automatically. Dropped links reconnect within 5 seconds.
+- **Lossless audio**: 48 kHz / 16-bit PCM with no compression, effects or limiting. Clock drift between devices is absorbed by adding or removing a single sample at the quietest point; every other sample is passed through untouched.
+- **Sample-accurate sync**: every sample is scheduled against a shared clock, so devices typically stay within 1 ms of each other.
+- **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
+- **Placement canvas**: drag devices to where they really are, in a "room" or "desk" scale. Until you calibrate, delays are estimated from distance.
 
-## 歌词
+## How to use
 
-在「🎤 歌词」里搜索歌名和歌手（数据来自免费的 LRCLIB 歌词库），选一个带「⏱ 同步」标记的结果，电脑画布下方和每台手机上都会滚动显示歌词。
-- 播放的是自己的文件：歌词自动跟着进度走。
-- 实时音源（YouTube 等）：在歌词列表里点一下**正在唱的那一句**来对准，之后会自动滚动。觉得快了或慢了，可以用「提早 / 延后 0.3s」微调，也可以随时再点一句重新对准。
+1. On a **computer**, open https://alloong.github.io/soundmesh/ in Chrome or Edge and click "用这台电脑开房间" (create a room).
+2. On each **phone or tablet**, scan the QR code (or click "📱 扫码加入" in the top bar for a big one) and tap "**加入并开启声音**" (join & enable sound).
+   The phone shows 5 steps (connected → confirmed → clock synced → sound on → receiving), so you can see exactly where it is stuck.
+3. On the computer, click "**共享电脑声音**" (share computer audio), choose the tab that is playing, and turn on "**Also share tab audio**".
+4. Drag the devices to their real positions in the top-left panel. For best accuracy, run "**开始校准**" (calibrate) in the bottom-right panel: put the recording device where you listen and keep the room quiet for 1–2 minutes.
 
-## 注意事项
+### Tips
 
-- **最好所有设备连同一个 Wi-Fi 或手机热点**。设备之间是直连的。跨网络（比如手机用流量）有时会连不上，因为没有中继服务器。
-- **实时音源会比电脑晚「缓冲延迟」这么久出声**，默认 0.35 秒，可自动调节。听音乐没影响；看视频时请把电脑本身静音。如果出现卡顿或断续，把缓冲延迟调大。
-- 如果共享的是「整个屏幕 + 系统音频」，**不要**同时开「本机也出声」，否则会产生回声。
-- 有版权保护的平台（Netflix 等）共享出来可能没有声音。
-- 实时音源不能按人声、鼓、贝斯分轨（实时音频本来就没有分轨），但可以按位置分配音量、延迟、左右声道，也可以按频段分工。
-- 设备配对用的是 PeerJS 的免费公共信令服务器（0.peerjs.com）。只有建立连接时会用到，音频本身是设备之间直接传的。如果哪天这个服务器不稳定，可以自己架一个 PeerJS 服务器，然后在网址后面加 `?peer=你的服务器:端口`。
+- Keep all devices on the same Wi-Fi, and keep phone screens on with the page open while playing.
+- To avoid Chrome's "sharing this tab" bar, install the SoundMesh extension from [`extension/`](extension) ([download zip](soundmesh-extension.zip)) and send audio from the video tab with the extension button.
+- If something goes wrong, click "📋 诊断资料" (diagnostics) at the bottom right of the host page and share the text.
 
-## 源码
+## Repository layout
 
-`source/` 文件夹里是拆开的源码。修改后运行 `python3 build.py`，会重新生成 `index.html`。重新生成需要先 `npm install peerjs@1 qrcode-generator trystero esbuild`，再运行 `npx esbuild vendor/trystero-entry.js --bundle --minify --format=iife --outfile=vendor/trystero.min.js`。
+| Path | Contents |
+|---|---|
+| `index.html` | The app (a single file generated from `source/`) |
+| `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `app.js` UI |
+| `extension/` | Chrome extension (no sharing bar, delayed video picture) |
+| `v1/`, `source/v1/` | The previous version (lyrics, band mode and more), kept for reference |
+| `android/` | Android app for the previous version (phone as host); it opens `v1/` |
+
+Rebuild the site: `python3 source/build.py` (overwrites `index.html` at the repo root).

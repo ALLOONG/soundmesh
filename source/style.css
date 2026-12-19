@@ -1,4 +1,5 @@
 :root { color-scheme: dark; --bg: #0f0d16; --bg2: #16131f; --card: #1c1928; --card2: #231f33; --line: #2e2942; --txt: #ece9f5; --mut: #958fab; --acc: #8b6cff; --acc2: #5b8cff; --ok: #37b24d; --warn: #f59f00; --bad: #f03e3e; --r: 16px; }
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; background: radial-gradient(1200px 600px at 10% -10%, #241c45 0%, transparent 60%), radial-gradient(900px 500px at 110% 10%, #13284a 0%, transparent 55%), var(--bg); color: var(--txt); font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
@@ -45,8 +46,14 @@ input#nodeName { width: 100%; margin: 6px 0; }
 .srcstate { font-size: 15px; margin-bottom: 4px; }
 .meter { height: 8px; background: var(--bg2); border-radius: 4px; overflow: hidden; margin: 6px 0 4px; }
 #level { height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), #94d82d, var(--warn)); transition: width .25s; }
-.invite { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
-#qr svg { width: 92px; height: 92px; background: #fff; padding: 5px; border-radius: 10px; display: block; }
+.srcgrid { display: grid; grid-template-columns: 1fr 150px; gap: 14px; flex: 1; min-height: 0; overflow: auto; }
+.invite { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; border-left: 1px solid var(--line); padding-left: 14px; }
+.invite a { font-size: 11px; opacity: .7; }
+#qr { cursor: zoom-in; } #qr svg { width: 128px; height: 128px; background: #fff; padding: 6px; border-radius: 12px; display: block; }
+.overlay { position: fixed; inset: 0; background: rgba(5,4,10,.85); display: flex; align-items: center; justify-content: center; z-index: 20; backdrop-filter: blur(6px); cursor: zoom-out; }
+.qrcard { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 24px; text-align: center; }
+#qrBigImg svg { width: min(70vh, 80vw); height: min(70vh, 80vw); background: #fff; padding: 14px; border-radius: 16px; display: block; }
+#qrBigCode { font-size: 40px; font-weight: 800; letter-spacing: 6px; color: #c3b5ff; margin-top: 10px; }
 /* 设备卡片 */
 .dev { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; transition: border-color .2s, box-shadow .2s; }
 .dev.sel { border-color: var(--acc); box-shadow: 0 0 0 2px rgba(139,108,255,.25); }
@@ -75,4 +82,6 @@ input#nodeName { width: 100%; margin: 6px 0; }
   .cvwrap { min-height: 0; aspect-ratio: 10 / 7; flex: none; }
   .scroll { overflow: visible; }
   .bar { flex-wrap: wrap; }
+  .srcgrid { grid-template-columns: 1fr; }
+  .invite { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
 }

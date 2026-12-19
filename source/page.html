@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#14121c" />
+<meta name="theme-color" content="#0f0d16" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icon-192.png" />
 <title>SoundMesh 2</title>
 <style>/*STYLE*/</style>
 </head>
@@ -30,6 +32,7 @@
     <div class="brand">SoundMesh <span class="ver">2</span></div>
     <div class="roomchip"><span class="muted small">房间</span> <b id="roomCode"></b></div>
     <div id="hConn" class="small grow">连接中…</div>
+    <button id="qrBtn" class="primary small">📱 扫码加入</button>
     <button id="copyLink" class="ghost small">🔗 复制加入链接</button>
   </header>
   <main class="grid4">
@@ -43,16 +46,20 @@
 
     <section class="panel" id="pSource">
       <div class="phead"><h3>🎵 声音来源</h3><span id="ldInfo" class="muted small"></span></div>
-      <div class="srcbox">
-        <div id="srcState" class="srcstate">⚪ 还没有声音来源</div>
-        <div class="meter"><div id="level"></div></div>
-        <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
-        <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
-        <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
-      </div>
-      <div class="invite">
-        <div id="qr"></div>
-        <div class="grow"><div class="small"><b>加入其他设备</b></div><div class="muted small">手机、平板扫这个二维码，按“加入并开启声音”。</div><a id="joinUrl" class="small" target="_blank"></a></div>
+      <div class="srcgrid">
+        <div class="srcbox">
+          <div id="srcState" class="srcstate">⚪ 还没有声音来源</div>
+          <div class="meter"><div id="level"></div></div>
+          <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
+          <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
+          <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
+        </div>
+        <div class="invite">
+          <div id="qr" title="点一下放大"></div>
+          <div class="small"><b>扫码加入</b></div>
+          <div class="muted small">手机、平板扫码，按“加入并开启声音”</div>
+          <a id="joinUrl" class="small" target="_blank"></a>
+        </div>
       </div>
     </section>
 
@@ -90,6 +97,7 @@
   </div>
 </section>
 
+<div id="qrBig" class="overlay" hidden><div class="qrcard"><div id="qrBigImg"></div><div class="code" id="qrBigCode"></div><div class="muted">用手机、平板扫这个二维码加入（点任何地方关闭）</div></div></div>
 <div id="toast" hidden></div>
 <script>/*VENDOR*/</script>
 <script>/*TRYSTERO*/</script>
