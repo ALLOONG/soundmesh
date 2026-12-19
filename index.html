@@ -81,7 +81,10 @@ input#nodeName { width: 100%; margin: 6px 0; }
 #calOut ul { margin: 4px 0 4px 18px; padding: 0; }
 .diag { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 /* 节点画面 */
-.step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
+.step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); min-height: 64px; }
+#nodeInfo { min-height: 40px; }
+#nodeLog { white-space: pre-wrap; font: 12px ui-monospace, monospace; margin: 6px 0; }
+.typebtn { padding: 1px 6px; font-size: 13px; border-radius: 8px; background: transparent; } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
 #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000d; padding: 10px 16px; border-radius: 10px; z-index: 9; max-width: 90vw; }
 /* 窄屏（手机、小窗口）：四块改成上下排 */
 @media (max-width: 900px), (max-height: 560px) {
@@ -181,6 +184,7 @@ input#nodeName { width: 100%; margin: 6px 0; }
     <div id="steps" class="card"></div>
     <button id="tapToFix" class="primary big" hidden>👆 点这里开启声音</button>
     <div id="nodeInfo" class="muted small"></div>
+    <details class="small muted" style="margin-top:10px"><summary>连线纪录（出问题时截图给我）</summary><pre id="nodeLog"></pre></details>
   </div>
 </section>
 
@@ -3465,25 +3469,31 @@ class PeerNode extends Emitter {
   start() {
     if (this.closed) return;
     const peer = (this.peer = new window.Peer(peerOptions()));
-    peer.on('open', () => this.connect());
+    // 配对服务器只负责“介绍”两台设备认识；声音通道建好之后就用不到它了。
+    // 手机浏览器常常跟配对服务器断线又重连（会再触发一次 open、或报 network 错误）：
+    // 声音通道还开着的时候一律不理，绝对不要因此拆掉正在用的通道（以前就是这样害手机一直重连）
+    peer.on('open', () => { if (!this.open && !this.connecting) this.connect(); });
     peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed && !this.closed) try { peer.reconnect(); } catch {} }, 1500));
     peer.on('error', (e) => {
-      if (this.closed) return;
-      if (e.type === 'peer-unavailable') { this.emit('status', 'no-host'); setTimeout(() => !this.open && this.connect(), 3000); }
-      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { this.emit('status', 'signal-error'); setTimeout(() => { if (!this.open && !this.closed) { try { peer.destroy(); } catch {} this.start(); } }, 3000); }
+      if (this.closed || this.open) return;
+      if (e.type === 'peer-unavailable') { this.connecting = false; this.emit('status', 'no-host'); setTimeout(() => !this.open && !this.closed && this.connect(), 3000); }
+      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { this.emit('status', 'signal-error'); setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; try { peer.destroy(); } catch {} this.start(); } }, 3000); }
     });
   }
   connect() {
-    if (this.closed) return;
+    if (this.closed || this.open) return;
+    this.connecting = true;
+    clearTimeout(this.tConn);
+    this.tConn = setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; this.connect(); } }, 12000); // 12 秒还没打开：再试一次
     try { this.ctl?.close(); this.bin?.close(); } catch {}
     const id = PREFIX + this.code.toLowerCase();
     const ctl = (this.ctl = this.peer.connect(id, { label: 'ctl', serialization: 'json', reliable: true }));
     const bin = (this.bin = this.peer.connect(id, { label: 'bin', serialization: 'raw', reliable: true }));
-    const check = () => { if (ctl.open && bin.open && !this.open) { this.open = true; this.emit('status', 'open'); } };
+    const check = () => { if (ctl.open && bin.open && !this.open && this.ctl === ctl) { this.open = true; this.connecting = false; clearTimeout(this.tConn); this.emit('status', 'open'); } };
     ctl.on('open', check); bin.on('open', check);
     ctl.on('data', (m) => this.emit('msg', m));
     bin.on('data', (d) => this.emit('bin', unpackBin(d)));
-    const lost = () => { if (this.ctl !== ctl || this.closed) return; this.open = false; this.emit('status', 'lost'); };
+    const lost = () => { if (this.ctl !== ctl || this.closed || !this.open) return; this.open = false; this.connecting = false; this.emit('status', 'lost'); };
     ctl.on('close', lost); bin.on('close', lost); ctl.on('error', lost); bin.on('error', lost);
   }
   send(m) { if (this.ctl?.open) try { this.ctl.send(m); } catch {} }
@@ -3562,7 +3572,15 @@ const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
 const hostNow = () => performance.now();
 function toast(t, ms = 3500) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
-function deviceType() { const u = navigator.userAgent; return /iPad|Tablet|SM-T|Tab/i.test(u) || (/Android/.test(u) && !/Mobile/.test(u)) ? 'tablet' : /Mobi|Android|iPhone/i.test(u) ? 'phone' : 'computer'; }
+// 手机还是平板：浏览器名字不可靠（iPad 自称 Mac、很多安卓平板被当成手机），再看触控和屏幕大小（短边 ≥ 600 算平板）
+function deviceType() {
+  const u = navigator.userAgent, touch = navigator.maxTouchPoints > 1, short = Math.min(screen.width, screen.height);
+  if (/iPad/.test(u) || (/Macintosh/.test(u) && touch)) return 'tablet';
+  if (/iPhone|iPod/.test(u)) return 'phone';
+  if (/Android/.test(u)) return short >= 600 || !/Mobile/.test(u) ? 'tablet' : 'phone';
+  if (touch && short >= 600 && !/Windows|CrOS|Linux x86/.test(u)) return 'tablet';
+  return /Mobi/.test(u) ? 'phone' : 'computer';
+}
 const TYPE = { phone: '📱 手机', tablet: '📟 平板', computer: '💻 电脑' };
 
 // 16 位 PCM（加 TPDF 抖动，量化噪声变成听不出来的平坦底噪）。48kHz 立体声 ≈ 1.5 Mbps，Wi-Fi 绰绰有余
@@ -3624,14 +3642,14 @@ const host = {
     if (!d) {
       const saved = store.get('sm2-dev-' + info.did, {});
       const n = this.devs.size, ang = (n * 137.5 * Math.PI) / 180;
-      d = { did: info.did, name: saved.name || info.name, type: info.type, x: saved.x ?? Math.cos(ang) * 1.5, y: saved.y ?? Math.sin(ang) * 1.5 - 0.5, vol: saved.vol ?? 1, trim: saved.trim ?? 0, calibrated: !!saved.calibrated, stats: {}, statsAt: 0, lastPing: 0, client: null };
+      d = { did: info.did, name: saved.name || info.name, type: saved.type || info.type, typeSet: !!saved.type, x: saved.x ?? Math.cos(ang) * 1.5, y: saved.y ?? Math.sin(ang) * 1.5 - 0.5, vol: saved.vol ?? 1, trim: saved.trim ?? 0, calibrated: !!saved.calibrated, stats: {}, statsAt: 0, lastPing: 0, client: null };
       this.devs.set(info.did, d);
     }
     if (info.name) d.name = info.name;
-    if (info.type) d.type = info.type;
+    if (info.type && !d.typeSet) d.type = info.type;
     return d;
   },
-  save(d) { if (d.did !== 'self' || true) store.set('sm2-dev-' + d.did, { name: d.name, x: d.x, y: d.y, vol: d.vol, trim: d.trim, calibrated: d.calibrated }); },
+  save(d) { store.set('sm2-dev-' + d.did, { name: d.name, x: d.x, y: d.y, vol: d.vol, trim: d.trim, calibrated: d.calibrated, type: d.typeSet ? d.type : undefined }); },
   online(d) { return d.did === 'self' ? this.settings.selfOn : !!d.client && hostNow() - d.lastPing < 6000; },
   active() { return [...this.devs.values()].filter((d) => this.online(d)); },
 
@@ -3641,10 +3659,12 @@ const host = {
       const d = this.addDev({ did: String(m.did).slice(0, 20), name: String(m.name || '').slice(0, 24), type: m.type });
       // 同一台设备重新连线：旧的连线作废（以后只送给新的），避免同一段声音送两次
       if (d.client && d.client !== c) try { this.link.drop(d.client); } catch {}
+      const fresh = d.client !== c;
+      d.hellos = (d.hellos || 0) + 1; if (fresh) d.links = (d.links || 0) + 1;
       d.client = c; c.did = d.did; d.lastPing = hostNow(); d.via = c.via;
       this.link.send(c, { t: 'welcome', ver: VER });
       this.sendPlan(d);
-      this.render();
+      if (fresh) this.render();
       return;
     }
     const d = c.did && this.devs.get(c.did);
@@ -3918,12 +3938,13 @@ const host = {
     $('#devList').addEventListener('click', (e) => {
       const b = e.target.closest('button'), d = b && this.devs.get(b.closest('[data-did]')?.dataset.did);
       if (!d) return;
+      if (b.dataset.k === 'type') { const order = ['phone', 'tablet', 'computer']; d.type = order[(order.indexOf(d.type) + 1) % 3]; d.typeSet = true; this.save(d); this.render(); return; }
       if (b.dataset.k === 'beep') { if (d.did === 'self') beep(this.selfPlayer.ctx); else d.client && this.link.send(d.client, { t: 'beep' }); }
       if (b.dataset.k === 'forget' && d.did !== 'self') { if (d.client) this.link.drop(d.client); this.devs.delete(d.did); this.render(); }
     });
     $('#diagBtn').onclick = () => {
       const lines = [`SoundMesh 2 诊断 ${new Date().toLocaleString()}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
-      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 微调=${d.trim} 位置=(${r2(d.x)},${r2(d.y)})`); }
+      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 类型=${d.type} 微调=${d.trim} 位置=(${r2(d.x)},${r2(d.y)})`); }
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
   },
@@ -3955,7 +3976,7 @@ const host = {
           ready ? '<span class="chip ok">正常</span>' : ''];
       const net = d.did === 'self' || !on ? '' : `往返 ${s.rtt ?? '—'} ms · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0} · `;
       return `<div class="dev${this.sel === d.did ? ' sel' : ''}" data-did="${d.did}">
-        <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><span class="name">${TYPE[d.type]?.slice(0, 2) || ''} ${esc(d.name)}</span>${chips.join('')}</div>
+        <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><button class="typebtn" data-k="type" title="点一下更改类型（手机/平板/电脑）">${TYPE[d.type] || '❔'}</button><span class="name">${esc(d.name)}</span>${chips.join('')}</div>
         <div class="muted small">${net}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
         <div class="ctl"><span>音量</span><input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span>
           <span>微调</span><span><input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim"> ms</span>
@@ -4082,25 +4103,37 @@ const node = {
   onStatus(s) {
     this.linkMsg = { connecting: '正在连接控制端…', 'no-host': '找不到这个房间（控制端的网页关了，或房间码不对），重试中…', 'signal-error': '连不上配对服务器，重试中…', lost: '连接断了，重新连接中…' }[s] || '';
     if (s === 'open') {
-      this.stage = 'hello'; this.welcomed = false; this.helloAt = performance.now();
-      this.link.send({ t: 'hello', did: this.did, name: this.name, type: deviceType(), ver: VER });
-    } else if (s !== 'open') { this.stage = 'connect'; this.welcomed = false; }
+      this.stage = 'hello'; this.welcomed = false; this.helloAt = performance.now(); this.lastRx = performance.now();
+      this.sayHello();
+    } else if (s === 'lost' || s === 'connecting') { this.stage = 'connect'; this.welcomed = false; }
+    this.log(s);
     this.render();
   },
   heartbeat() {
     const now = performance.now();
     if (!this.link?.open) return;
-    // 打开了通道却等不到控制端的欢迎（单向通、其实没连上）：4 秒就重新连线
-    if (!this.welcomed) { if (now - this.helloAt > 4000) { this.linkMsg = '握手没有回应，换一条连线重试…'; this.link.restart(); } return; }
+    // 打开了通道却等不到控制端的欢迎：每秒再打一次招呼，8 秒都没回应才换一条连线
+    if (!this.welcomed) {
+      if (now - this.helloAt > 8000) { this.linkMsg = '控制端没有回应，换一条连线重试…'; this.log('no-welcome'); this.link.restart(); }
+      else this.sayHello();
+      return;
+    }
     this.link.send({ t: 'ping', c: now });
     // 5 秒没收到任何回应＝连接假死：马上重新连线（不等浏览器 30 秒后才发现）
-    if (now - this.lastRx > 5000) { this.linkMsg = '连接卡住了，重新连接中…'; this.welcomed = false; this.link.restart(); return; }
+    if (now - this.lastRx > 6000) { this.linkMsg = '连接卡住了，重新连接中…'; this.welcomed = false; this.log('stall'); this.link.restart(); return; }
     this.sendStats();
+  },
+  sayHello() { this.link.send({ t: 'hello', did: this.did, name: this.name, type: deviceType(), ver: VER }); },
+  // 手机画面上的连线纪录（最近 6 件事），出问题时看得到发生了什么
+  log(ev) {
+    const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住' }[ev] || ev;
+    (this.events ||= []).push(`${new Date().toLocaleTimeString()} ${txt}${this.link?.via ? '（' + this.link.via + '）' : ''}`);
+    if (this.events.length > 6) this.events.shift();
   },
   burst(n) { let i = 0; const t = setInterval(() => { if (i++ >= n || !this.welcomed) return clearInterval(t); this.link.send({ t: 'ping', c: performance.now() }); }, 80); },
   onMsg(m) {
     this.lastRx = performance.now();
-    if (m.t === 'welcome') { this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.burst(12); }
+    if (m.t === 'welcome') { if (this.welcomed) return; this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.burst(12); this.log('welcome'); }
     else if (m.t === 'pong') { const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) this.player.reset(); }
     else if (m.t === 'plan') this.player.setPlan(m);
     else if (m.t === 'beep') { this.player.unlock().catch(() => {}); beep(this.player.ctx); }
@@ -4146,6 +4179,7 @@ const node = {
       step(pl, '正在接收声音', '等控制端开始送声音（电脑那边按“共享电脑声音”）'),
     ].join('');
     $('#tapToFix').hidden = !!un;
+    $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : '❌'}` : '';
   },

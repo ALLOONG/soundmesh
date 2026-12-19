@@ -72,7 +72,10 @@ input#nodeName { width: 100%; margin: 6px 0; }
 #calOut ul { margin: 4px 0 4px 18px; padding: 0; }
 .diag { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 /* 节点画面 */
-.step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
+.step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); min-height: 64px; }
+#nodeInfo { min-height: 40px; }
+#nodeLog { white-space: pre-wrap; font: 12px ui-monospace, monospace; margin: 6px 0; }
+.typebtn { padding: 1px 6px; font-size: 13px; border-radius: 8px; background: transparent; } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
 #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000d; padding: 10px 16px; border-radius: 10px; z-index: 9; max-width: 90vw; }
 /* 窄屏（手机、小窗口）：四块改成上下排 */
 @media (max-width: 900px), (max-height: 560px) {

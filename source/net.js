@@ -124,25 +124,31 @@ class PeerNode extends Emitter {
   start() {
     if (this.closed) return;
     const peer = (this.peer = new window.Peer(peerOptions()));
-    peer.on('open', () => this.connect());
+    // 配对服务器只负责“介绍”两台设备认识；声音通道建好之后就用不到它了。
+    // 手机浏览器常常跟配对服务器断线又重连（会再触发一次 open、或报 network 错误）：
+    // 声音通道还开着的时候一律不理，绝对不要因此拆掉正在用的通道（以前就是这样害手机一直重连）
+    peer.on('open', () => { if (!this.open && !this.connecting) this.connect(); });
     peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed && !this.closed) try { peer.reconnect(); } catch {} }, 1500));
     peer.on('error', (e) => {
-      if (this.closed) return;
-      if (e.type === 'peer-unavailable') { this.emit('status', 'no-host'); setTimeout(() => !this.open && this.connect(), 3000); }
-      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { this.emit('status', 'signal-error'); setTimeout(() => { if (!this.open && !this.closed) { try { peer.destroy(); } catch {} this.start(); } }, 3000); }
+      if (this.closed || this.open) return;
+      if (e.type === 'peer-unavailable') { this.connecting = false; this.emit('status', 'no-host'); setTimeout(() => !this.open && !this.closed && this.connect(), 3000); }
+      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { this.emit('status', 'signal-error'); setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; try { peer.destroy(); } catch {} this.start(); } }, 3000); }
     });
   }
   connect() {
-    if (this.closed) return;
+    if (this.closed || this.open) return;
+    this.connecting = true;
+    clearTimeout(this.tConn);
+    this.tConn = setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; this.connect(); } }, 12000); // 12 秒还没打开：再试一次
     try { this.ctl?.close(); this.bin?.close(); } catch {}
     const id = PREFIX + this.code.toLowerCase();
     const ctl = (this.ctl = this.peer.connect(id, { label: 'ctl', serialization: 'json', reliable: true }));
     const bin = (this.bin = this.peer.connect(id, { label: 'bin', serialization: 'raw', reliable: true }));
-    const check = () => { if (ctl.open && bin.open && !this.open) { this.open = true; this.emit('status', 'open'); } };
+    const check = () => { if (ctl.open && bin.open && !this.open && this.ctl === ctl) { this.open = true; this.connecting = false; clearTimeout(this.tConn); this.emit('status', 'open'); } };
     ctl.on('open', check); bin.on('open', check);
     ctl.on('data', (m) => this.emit('msg', m));
     bin.on('data', (d) => this.emit('bin', unpackBin(d)));
-    const lost = () => { if (this.ctl !== ctl || this.closed) return; this.open = false; this.emit('status', 'lost'); };
+    const lost = () => { if (this.ctl !== ctl || this.closed || !this.open) return; this.open = false; this.connecting = false; this.emit('status', 'lost'); };
     ctl.on('close', lost); bin.on('close', lost); ctl.on('error', lost); bin.on('error', lost);
   }
   send(m) { if (this.ctl?.open) try { this.ctl.send(m); } catch {} }
