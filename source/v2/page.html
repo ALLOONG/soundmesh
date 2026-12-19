@@ -24,51 +24,54 @@
   </div>
 </section>
 
-<!-- 控制端 -->
+<!-- 控制端：四宫格 -->
 <section id="hostView" hidden>
-  <div class="top">
-    <div><div class="muted small">房间码</div><div id="roomCode" class="code"></div></div>
-    <div id="qr"></div>
-    <div class="grow"><div id="hConn" class="small">连接中…</div><a id="joinUrl" class="small" target="_blank"></a><div class="muted small">其他设备扫二维码，或打开链接后按“加入”。</div></div>
-  </div>
+  <header class="bar">
+    <div class="brand">SoundMesh <span class="ver">2</span></div>
+    <div class="roomchip"><span class="muted small">房间</span> <b id="roomCode"></b></div>
+    <div id="hConn" class="small grow">连接中…</div>
+    <button id="copyLink" class="ghost small">🔗 复制加入链接</button>
+  </header>
+  <main class="grid4">
+    <section class="panel" id="pPlace">
+      <div class="phead"><h3>📍 摆位置</h3>
+        <div class="seg" role="tablist"><button id="modeRoom" class="on">🏠 房间</button><button id="modeDesk">🖥 桌面</button></div>
+      </div>
+      <div class="cvwrap"><canvas id="room"></canvas><div id="cvHint" class="cvhint"></div></div>
+      <label class="small toggle"><input type="checkbox" id="distComp" /><span></span> 按距离自动补偿（近的等远的，声音同时到你耳朵；校准过的以校准为准）</label>
+    </section>
 
-  <div class="card">
-    <h3>🎵 声音来源</h3>
-    <div id="srcState">⚪ 还没有声音来源</div>
-    <div class="meter"><div id="level"></div></div>
-    <div class="row">
-      <button id="shareBtn" class="primary">共享电脑声音</button><button id="stopBtn" hidden>停止</button>
-      <span id="ldInfo" class="muted small"></span>
-    </div>
-    <div class="muted small">选要播放的那个<b>分页</b>（例如 YouTube），并打开“<b>同时共享分页音频</b>”。装了 SoundMesh 扩展的话，在影片分页按扩展图标送声音，就不会出现“正在共享”的提示条。声音以 <b>48kHz / 16 位无损</b>送出，不做任何音效处理。</div>
-    <label class="small"><input type="checkbox" id="selfOn" /> 这台电脑也出声</label>
-  </div>
+    <section class="panel" id="pSource">
+      <div class="phead"><h3>🎵 声音来源</h3><span id="ldInfo" class="muted small"></span></div>
+      <div class="srcbox">
+        <div id="srcState" class="srcstate">⚪ 还没有声音来源</div>
+        <div class="meter"><div id="level"></div></div>
+        <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
+        <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
+        <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
+      </div>
+      <div class="invite">
+        <div id="qr"></div>
+        <div class="grow"><div class="small"><b>加入其他设备</b></div><div class="muted small">手机、平板扫这个二维码，按“加入并开启声音”。</div><a id="joinUrl" class="small" target="_blank"></a></div>
+      </div>
+    </section>
 
-  <div class="card">
-    <h3>📍 摆位置 <span class="muted small">拖动圆点到设备实际的位置（中间黄色是你，一格 1 米）</span></h3>
-    <canvas id="room"></canvas>
-    <label class="small"><input type="checkbox" id="distComp" /> 按距离自动补偿（近的设备稍微等远的，声音同时到你耳朵；校准过的设备以校准为准）</label>
-  </div>
+    <section class="panel" id="pDevices">
+      <div class="phead"><h3>🎚 设备</h3><span id="devCount" class="muted small"></span></div>
+      <div id="devList" class="scroll"></div>
+    </section>
 
-  <div class="card">
-    <h3>🎚 设备 <span id="devCount" class="muted small"></span></h3>
-    <div id="devList"></div>
-  </div>
-
-  <div class="card">
-    <h3>🎯 自动校准</h3>
-    <div class="muted small">把录音设备放在<b>你听的位置</b>，按开始。约 1–2 分钟，期间音乐暂停、各设备轮流发出“沙沙”声，请保持安静。</div>
-    <div class="row">
-      <label class="small">录音用 <select id="calMic"></select></label>
-      <button id="calBtn" class="primary">开始校准</button><button id="calUndo" hidden>撤销</button><button id="calReset" class="small">清除校准</button>
-    </div>
-    <div id="calOut" class="small"></div>
-  </div>
-
-  <div class="card">
-    <button id="diagBtn" class="small">📋 诊断资料（有问题时复制给我）</button>
-    <textarea id="diagOut" hidden rows="8" readonly></textarea>
-  </div>
+    <section class="panel" id="pCal">
+      <div class="phead"><h3>🎯 自动校准</h3></div>
+      <div class="muted small">把录音设备放在<b>你听的位置</b>再按开始。约 1–2 分钟，期间音乐暂停、各设备轮流发出“沙沙”声，请保持安静。</div>
+      <div class="row">
+        <select id="calMic" title="用哪个麦克风录音"></select>
+        <button id="calBtn" class="primary">开始校准</button><button id="calUndo" class="ghost" hidden>撤销</button><button id="calReset" class="ghost small">清除校准</button>
+      </div>
+      <div id="calOut" class="small scroll"></div>
+      <div class="diag"><button id="diagBtn" class="ghost small">📋 诊断资料（有问题时复制给我）</button><textarea id="diagOut" hidden rows="6" readonly></textarea></div>
+    </section>
+  </main>
 </section>
 
 <!-- 播放节点 -->

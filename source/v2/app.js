@@ -45,7 +45,7 @@ const host = {
     const url = `${location.origin}${location.pathname}?r=${code}${new URLSearchParams(location.search).get('peer') ? '&peer=' + new URLSearchParams(location.search).get('peer') : ''}${new URLSearchParams(location.search).get('relay') ? '&relay=' + new URLSearchParams(location.search).get('relay') : ''}`;
     $('#roomCode').textContent = code; $('#joinUrl').textContent = url; $('#joinUrl').href = url;
     try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag(4, 0); } catch {}
-    this.settings = store.get('sm2-settings', { selfOn: true, distComp: true });
+    this.settings = { selfOn: true, distComp: true, mode: 'room', ...store.get('sm2-settings', {}) };
     $('#selfOn').checked = this.settings.selfOn; $('#distComp').checked = this.settings.distComp;
     // 这台电脑自己也是一台喇叭
     this.selfPlayer = new Player({ now: hostNow, synced: true });
@@ -63,8 +63,8 @@ const host = {
     window.addEventListener('message', (e) => { const d = e.data; if (e.source === window && d?.__soundmesh === 'tabStream' && d.id) this.share(() => this.cap.startTab(d.id, d.title)); });
     document.addEventListener('pointerdown', () => this.selfPlayer.unlock().then(() => this.render()).catch(() => {}), { once: true });
     setInterval(() => this.tick(), 1000);
-    this.bindUI();
     this.canvas.init(this);
+    this.bindUI();
     this.render();
     window.smHost = this;
   },
@@ -350,6 +350,11 @@ const host = {
     $('#selfOn').onchange = (e) => { this.settings.selfOn = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     $('#distComp').onchange = (e) => { this.settings.distComp = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     $('#calBtn').onclick = () => this.calibrate();
+    const setMode = (m) => { this.settings.mode = m; store.set('sm2-settings', this.settings); $('#modeRoom').classList.toggle('on', m === 'room'); $('#modeDesk').classList.toggle('on', m === 'desk'); this.canvas.fit(); this.canvas.draw(); };
+    $('#modeRoom').onclick = () => setMode('room'); $('#modeDesk').onclick = () => setMode('desk');
+    setMode(this.settings.mode || 'room');
+    $('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText($('#joinUrl').href); toast('已复制加入链接'); } catch { toast($('#joinUrl').href); } };
+    $('#devList').addEventListener('pointerdown', (e) => { if (e.target.closest('input,button')) return; const did = e.target.closest('[data-did]')?.dataset.did; if (did) this.select(did); });
     $('#calUndo').onclick = () => { if (!this.undo) return; for (const [d, b] of this.undo) { d.trim = b.trim; d.calibrated = b.calibrated; this.save(d); } this.undo = null; $('#calUndo').hidden = true; $('#calOut').textContent = '已撤销校准'; this.publish(); };
     $('#calReset').onclick = () => { for (const d of this.devs.values()) { d.trim = 0; d.calibrated = false; this.save(d); } $('#calOut').textContent = '已清除所有校准，改用位置估算'; this.publish(); };
     $('#devList').addEventListener('input', (e) => {
@@ -387,65 +392,108 @@ const host = {
     $('#devCount').textContent = `${devs.filter((d) => this.online(d)).length} 台在线`;
     const html = devs.map((d) => {
       const s = d.stats || {}, on = this.online(d), p = this.planOf(d);
+      const ready = d.did === 'self' ? on && this.selfPlayer.running : on && s.synced && s.unlocked && !s.hidden;
       const chips = d.did === 'self'
-        ? [this.settings.selfOn ? (this.selfPlayer.running ? '<span class="chip ok">🔊 出声中</span>' : '<span class="chip warn">点一下网页开启电脑声音</span>') : '<span class="chip">不出声</span>']
+        ? [this.settings.selfOn ? (this.selfPlayer.running ? '<span class="chip ok">出声中</span>' : '<span class="chip warn">点一下网页开启电脑声音</span>') : '<span class="chip">不出声</span>']
         : !on ? ['<span class="chip bad">离线</span>']
-        : [`<span class="chip ok">已连接 · ${esc(d.via || '')}</span>`,
-          s.synced ? '<span class="chip ok">已对时</span>' : '<span class="chip warn">对时中</span>',
-          s.unlocked ? '<span class="chip ok">🔊 声音已开启</span>' : '<span class="chip warn">等它点一下开启声音</span>',
+        : [`<span class="chip">${esc(d.via || '')}</span>`,
+          s.synced ? '' : '<span class="chip warn">对时中</span>',
+          s.unlocked ? '' : '<span class="chip warn">等它点一下开启声音</span>',
           s.hidden ? '<span class="chip bad">在后台/锁屏</span>' : '',
-          d.choked > 20 ? '<span class="chip bad">网络太慢，送不过去</span>' : ''];
-      const net = d.did === 'self' ? '' : on ? `往返 ${s.rtt ?? '—'} ms · 抖动 ${s.jitter ?? '—'} ms · 收到 ${s.got ?? 0} 段 · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0}` : '';
-      return `<div class="dev" data-did="${d.did}"><div class="row"><b>${TYPE[d.type] || ''} ${esc(d.name)}</b>${chips.join('')}</div>
-        <div class="muted small">${net}${net ? ' · ' : ''}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
-        <div class="row"><label>音量 <input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span></label>
-        <label>延迟微调 <input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim" style="width:80px"> ms</label>
-        <button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</div></div>`;
+          d.choked > 20 ? '<span class="chip bad">网络太慢</span>' : '',
+          ready ? '<span class="chip ok">正常</span>' : ''];
+      const net = d.did === 'self' || !on ? '' : `往返 ${s.rtt ?? '—'} ms · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0} · `;
+      return `<div class="dev${this.sel === d.did ? ' sel' : ''}" data-did="${d.did}">
+        <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><span class="name">${TYPE[d.type]?.slice(0, 2) || ''} ${esc(d.name)}</span>${chips.join('')}</div>
+        <div class="muted small">${net}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
+        <div class="ctl"><span>音量</span><input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span>
+          <span>微调</span><span><input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim"> ms</span>
+          <span class="acts"><button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</span></div></div>`;
     }).join('');
     if (!$('#devList').contains(document.activeElement) && $('#devList').dataset.h !== html) { $('#devList').innerHTML = html; $('#devList').dataset.h = html; }
     this.canvas.draw();
   },
 
-  // ---------- 画布：拖动设备位置（以“你”在中心，1 格 = 1 米） ----------
+  // ---------- 画布：拖动设备位置（“你”在原点；房间模式 1 格 = 1 米，桌面模式 1 格 = 10 公分） ----------
   canvas: {
+    VIEWS: { room: { cx: 0, cy: 0, hw: 5, hh: 3.5, grid: 1 }, desk: { cx: 0, cy: -0.3, hw: 0.8, hh: 0.5, grid: 0.1 } },
     init(h) {
       this.h = h; this.cv = $('#room'); this.drag = null;
-      const pos = (e) => { const r = this.cv.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * this.cv.width, ((e.clientY - r.top) / r.height) * this.cv.height]; };
+      const pos = (e) => { const r = this.cv.getBoundingClientRect(), k = this.cv.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
       this.cv.addEventListener('pointerdown', (e) => {
         const [px, py] = pos(e);
-        for (const d of h.devs.values()) { const [x, y] = this.toPx(d); if (Math.hypot(px - x, py - y) < 26) { this.drag = d; this.cv.setPointerCapture(e.pointerId); e.preventDefault(); return; } }
+        for (const d of [...h.devs.values()].reverse()) { const [x, y] = this.toPx(d); if (Math.hypot(px - x, py - y) < 30 * this.dpr) { this.drag = d; this.moved = false; this.cv.setPointerCapture(e.pointerId); this.cv.style.cursor = 'grabbing'; e.preventDefault(); return; } }
+        h.select(null);
       });
       this.cv.addEventListener('pointermove', (e) => {
         if (!this.drag) return;
-        const [px, py] = pos(e), [x, y] = this.fromPx(px, py);
-        this.drag.x = Math.max(-5, Math.min(5, x)); this.drag.y = Math.max(-4, Math.min(4, y));
-        this.draw();
+        const [px, py] = pos(e), [x, y] = this.fromPx(px, py), v = this.view();
+        this.drag.x = Math.max(v.cx - v.hw, Math.min(v.cx + v.hw, x)); this.drag.y = Math.max(v.cy - v.hh, Math.min(v.cy + v.hh, y));
+        this.moved = true; this.draw();
       });
-      const end = () => { if (!this.drag) return; const d = this.drag; this.drag = null; h.save(d); h.publish(); };
+      const end = () => { if (!this.drag) return; const d = this.drag; this.drag = null; this.cv.style.cursor = ''; if (this.moved) { h.save(d); h.publish(); } h.select(d.did); };
       this.cv.addEventListener('pointerup', end); this.cv.addEventListener('pointercancel', end);
       new ResizeObserver(() => this.draw()).observe(this.cv);
     },
-    scale() { return this.cv.width / 10; },
-    toPx(d) { const s = this.scale(); return [this.cv.width / 2 + d.x * s, this.cv.height / 2 + d.y * s]; },
-    fromPx(px, py) { const s = this.scale(); return [(px - this.cv.width / 2) / s, (py - this.cv.height / 2) / s]; },
+    view() { return this.VIEWS[this.h.settings.mode] || this.VIEWS.room; },
+    // 切到桌面：在桌面范围外的设备排到桌子上
+    fit() {
+      const v = this.view(), out = [...this.h.devs.values()].filter((d) => Math.abs(d.x - v.cx) > v.hw || Math.abs(d.y - v.cy) > v.hh);
+      out.forEach((d, i) => {
+        if (this.h.settings.mode === 'desk') { const n = out.length; d.x = n === 1 ? 0 : -0.55 + (1.1 * i) / (n - 1); d.y = -0.42 + (i % 2) * 0.08; }
+        else { const ang = (i * 137.5 * Math.PI) / 180; d.x = Math.cos(ang) * 1.5; d.y = Math.sin(ang) * 1.5 - 0.5; }
+        this.h.save(d);
+      });
+      if (out.length) this.h.publish();
+    },
+    scale() { const v = this.view(); return Math.min(this.cv.width / (2 * v.hw), this.cv.height / (2 * v.hh)); },
+    toPx(d) { const v = this.view(), s = this.scale(); return [this.cv.width / 2 + (d.x - v.cx) * s, this.cv.height / 2 + (d.y - v.cy) * s]; },
+    fromPx(px, py) { const v = this.view(), s = this.scale(); return [(px - this.cv.width / 2) / s + v.cx, (py - this.cv.height / 2) / s + v.cy]; },
     draw() {
       const cv = this.cv; if (!cv) return;
-      const w = cv.clientWidth; if (w && cv.width !== Math.round(w * 2)) { cv.width = Math.round(w * 2); cv.height = Math.round(w * 2 * 0.7); }
-      const g = cv.getContext('2d'), s = this.scale();
-      g.clearRect(0, 0, cv.width, cv.height);
-      g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 1;
-      for (let x = -5; x <= 5; x++) { g.beginPath(); g.moveTo(cv.width / 2 + x * s, 0); g.lineTo(cv.width / 2 + x * s, cv.height); g.stroke(); }
-      for (let y = -4; y <= 4; y++) { g.beginPath(); g.moveTo(0, cv.height / 2 + y * s); g.lineTo(cv.width, cv.height / 2 + y * s); g.stroke(); }
-      g.font = `${Math.round(s * 0.28)}px system-ui`; g.textAlign = 'center';
-      g.fillStyle = '#ffd43b'; g.beginPath(); g.arc(cv.width / 2, cv.height / 2, s * 0.16, 0, 7); g.fill();
-      g.fillText('你', cv.width / 2, cv.height / 2 + s * 0.5);
-      for (const d of this.h.devs.values()) {
-        const [x, y] = this.toPx(d), on = this.h.online(d);
-        g.fillStyle = on ? '#7c5cff' : '#555'; g.beginPath(); g.arc(x, y, s * 0.22, 0, 7); g.fill();
-        g.fillStyle = '#fff'; g.fillText(d.name, x, y - s * 0.32);
-        g.fillStyle = 'rgba(255,255,255,.55)'; g.fillText(`${r1(Math.hypot(d.x, d.y))} m`, x, y + s * 0.5);
+      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      const W = Math.round(cv.clientWidth * this.dpr), H = Math.round(cv.clientHeight * this.dpr);
+      if (!W || !H) return;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const g = cv.getContext('2d'), s = this.scale(), v = this.view(), desk = this.h.settings.mode === 'desk', D = this.dpr;
+      g.clearRect(0, 0, W, H);
+      // 格线
+      const [x0] = this.fromPx(0, 0), [x1] = this.fromPx(W, 0), [, y0] = this.fromPx(0, 0), [, y1] = this.fromPx(0, H);
+      for (let gx = Math.ceil(x0 / v.grid) * v.grid; gx <= x1; gx += v.grid) { const [px] = this.toPx({ x: gx, y: 0 }); g.strokeStyle = Math.abs(gx) < 1e-6 ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke(); }
+      for (let gy = Math.ceil(y0 / v.grid) * v.grid; gy <= y1; gy += v.grid) { const [, py] = this.toPx({ x: 0, y: gy }); g.strokeStyle = Math.abs(gy) < 1e-6 ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; g.beginPath(); g.moveTo(0, py); g.lineTo(W, py); g.stroke(); }
+      // 桌子
+      if (desk) {
+        const [ax, ay] = this.toPx({ x: -0.7, y: -0.6 }), [bx, by] = this.toPx({ x: 0.7, y: -0.06 });
+        g.fillStyle = 'rgba(160,120,80,.16)'; g.strokeStyle = 'rgba(200,160,110,.45)'; g.lineWidth = 2 * D;
+        g.beginPath(); g.roundRect(ax, ay, bx - ax, by - ay, 10 * D); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(200,160,110,.6)'; g.font = `${12 * D}px system-ui`; g.textAlign = 'left'; g.fillText('桌子', ax + 8 * D, ay + 16 * D);
       }
+      // 每台设备到你的连线 + 你
+      const [lx, ly] = this.toPx({ x: 0, y: 0 });
+      for (const d of this.h.devs.values()) { const [x, y] = this.toPx(d); g.strokeStyle = 'rgba(139,108,255,.18)'; g.lineWidth = 1.5 * D; g.setLineDash([4 * D, 5 * D]); g.beginPath(); g.moveTo(lx, ly); g.lineTo(x, y); g.stroke(); }
+      g.setLineDash([]);
+      const grad = g.createRadialGradient(lx, ly, 0, lx, ly, 26 * D); grad.addColorStop(0, 'rgba(255,212,59,.35)'); grad.addColorStop(1, 'rgba(255,212,59,0)');
+      g.fillStyle = grad; g.beginPath(); g.arc(lx, ly, 26 * D, 0, 7); g.fill();
+      g.fillStyle = '#ffd43b'; g.beginPath(); g.arc(lx, ly, 8 * D, 0, 7); g.fill();
+      g.font = `600 ${13 * D}px system-ui`; g.textAlign = 'center'; g.fillText('你', lx, ly + 24 * D);
+      // 设备
+      for (const d of this.h.devs.values()) {
+        const [x, y] = this.toPx(d), on = this.h.online(d), sel = this.h.sel === d.did, r = 15 * D;
+        if (sel) { g.strokeStyle = 'rgba(139,108,255,.6)'; g.lineWidth = 3 * D; g.beginPath(); g.arc(x, y, r + 6 * D, 0, 7); g.stroke(); }
+        const gr = g.createLinearGradient(x - r, y - r, x + r, y + r); gr.addColorStop(0, on ? '#8b6cff' : '#4a4560'); gr.addColorStop(1, on ? '#5b8cff' : '#3a3650');
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+        g.font = `${14 * D}px system-ui`; g.fillText(d.type === 'phone' ? '📱' : d.type === 'tablet' ? '📟' : '💻', x, y + 5 * D);
+        g.fillStyle = '#fff'; g.font = `600 ${12.5 * D}px system-ui`; g.fillText(d.name, x, y - r - 7 * D);
+        const dist = Math.hypot(d.x, d.y);
+        g.fillStyle = 'rgba(255,255,255,.5)'; g.font = `${11.5 * D}px system-ui`; g.fillText(desk ? `${Math.round(dist * 100)} cm` : `${r1(dist)} m`, x, y + r + 15 * D);
+      }
+      $('#cvHint').textContent = desk ? '桌面模式：一格 10 公分 · 拖动设备到它在桌上的位置' : '房间模式：一格 1 米 · 拖动设备到它在房间里的位置';
     },
+  },
+  select(did) {
+    this.sel = did; this.canvas.draw();
+    for (const el of document.querySelectorAll('.dev')) el.classList.toggle('sel', el.dataset.did === did);
+    if (did) document.querySelector(`.dev[data-did="${did}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   },
 };
 

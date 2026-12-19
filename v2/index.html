@@ -5,34 +5,84 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#14121c" />
 <title>SoundMesh 2</title>
-<style>:root { color-scheme: dark; --bg: #14121c; --card: #1f1c2b; --line: #322d45; --txt: #ece9f5; --mut: #9a94b0; --acc: #7c5cff; --ok: #2f9e44; --warn: #f59f00; --bad: #e03131; }
+<style>:root { color-scheme: dark; --bg: #0f0d16; --bg2: #16131f; --card: #1c1928; --card2: #231f33; --line: #2e2942; --txt: #ece9f5; --mut: #958fab; --acc: #8b6cff; --acc2: #5b8cff; --ok: #37b24d; --warn: #f59f00; --bad: #f03e3e; --r: 16px; }
 * { box-sizing: border-box; }
-body { margin: 0 auto; max-width: 880px; padding: 14px; background: var(--bg); color: var(--txt); font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
-h1 { font-size: 28px; margin: 10px 0; } h1 .ver { color: var(--acc); }
-h2 { font-size: 20px; margin: 6px 0 10px; } h3 { font-size: 16px; margin: 0 0 8px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 12px 0; }
-.muted { color: var(--mut); } .small { font-size: 13px; } .bad { color: var(--bad); } .warn { color: var(--warn); margin-top: 6px; }
-.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
-.grow { flex: 1; min-width: 200px; }
-button, select, input { font: inherit; color: var(--txt); background: #2a2640; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
-button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
-button.primary { background: var(--acc); border-color: var(--acc); font-weight: 600; }
-button.big { width: 100%; padding: 16px; font-size: 18px; margin: 8px 0; }
-input[type=range] { padding: 0; vertical-align: middle; }
-input#nodeName, textarea { width: 100%; margin: 6px 0; }
-textarea { font: 12px ui-monospace, monospace; color: var(--txt); background: #0e0c14; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
-a { color: #a99bff; word-break: break-all; }
-.top { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-.code { font-size: 34px; font-weight: 800; letter-spacing: 4px; color: var(--acc); }
-#qr svg { width: 110px; height: 110px; background: #fff; padding: 6px; border-radius: 8px; }
-.meter { height: 6px; background: #2a2640; border-radius: 3px; overflow: hidden; margin: 6px 0; } #level { height: 100%; width: 0; background: var(--ok); transition: width .3s; }
-#room { width: 100%; aspect-ratio: 10 / 7; background: #17151f; border-radius: 10px; touch-action: none; display: block; }
-.dev { border-top: 1px solid var(--line); padding: 8px 0; } .dev:first-child { border-top: 0; }
-.chip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #2a2640; } .chip.ok { background: rgba(47,158,68,.2); color: #8ce99a; } .chip.warn { background: rgba(245,159,0,.18); color: #ffd43b; } .chip.bad { background: rgba(224,49,49,.2); color: #ffa8a8; }
-.step { padding: 8px 0; font-size: 17px; border-top: 1px solid var(--line); } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
+html, body { height: 100%; }
+body { margin: 0; background: radial-gradient(1200px 600px at 10% -10%, #241c45 0%, transparent 60%), radial-gradient(900px 500px at 110% 10%, #13284a 0%, transparent 55%), var(--bg); color: var(--txt); font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+h1 { font-size: 30px; margin: 10px 0; } h2 { font-size: 20px; margin: 6px 0 10px; } h3 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+.ver { background: linear-gradient(90deg, var(--acc), var(--acc2)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 800; }
+.muted { color: var(--mut); } .small { font-size: 13px; } .bad { color: #ff8787; } .warn { color: #ffc078; margin-top: 6px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.grow { flex: 1; min-width: 0; }
+button, select, input { font: inherit; color: var(--txt); background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+button { cursor: pointer; transition: background .15s, transform .05s; } button:hover { background: #2c2740; } button:active { transform: translateY(1px); } button:disabled { opacity: .5; cursor: default; }
+button.primary { background: linear-gradient(135deg, var(--acc), var(--acc2)); border: 0; font-weight: 700; box-shadow: 0 6px 20px rgba(110,90,255,.25); }
+button.primary:hover { filter: brightness(1.08); }
+button.ghost { background: transparent; }
+button.big { width: 100%; padding: 14px; font-size: 17px; margin: 6px 0; }
+input[type=range] { padding: 0; accent-color: var(--acc); vertical-align: middle; }
+textarea { width: 100%; font: 12px ui-monospace, monospace; color: var(--txt); background: #0b0a10; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 6px; }
+a { color: #b4a6ff; word-break: break-all; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 12px 0; }
+
+/* 首页、节点：置中窄版 */
+#landing, #nodeView, #libErr { max-width: 560px; margin: 0 auto; padding: 16px; }
+input#nodeName { width: 100%; margin: 6px 0; }
+
+/* 控制端：顶栏 + 四宫格 */
+#hostView { display: flex; flex-direction: column; height: 100vh; }
+.bar { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: rgba(15,13,22,.7); backdrop-filter: blur(8px); }
+.brand { font-weight: 800; font-size: 18px; }
+.roomchip { background: var(--card2); border: 1px solid var(--line); border-radius: 99px; padding: 3px 12px; }
+.roomchip b { font-size: 18px; letter-spacing: 3px; color: #c3b5ff; }
+.grid4 { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.25fr 1fr; grid-template-rows: 1.1fr 1fr; gap: 12px; padding: 12px; }
+.panel { background: rgba(28,25,40,.85); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.phead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.scroll { overflow: auto; min-height: 0; flex: 1; }
+.seg { display: inline-flex; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; font-size: 13px; }
+.seg button.on { background: var(--acc); color: #fff; }
+.cvwrap { position: relative; flex: 1; min-height: 160px; border-radius: 12px; overflow: hidden; background: #120f1b; border: 1px solid var(--line); }
+#room { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.cvhint { position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: var(--mut); pointer-events: none; }
+.toggle { display: flex; align-items: center; gap: 8px; margin-top: 8px; cursor: pointer; }
+.toggle input { width: 16px; height: 16px; accent-color: var(--acc); }
+.toggle span:empty { display: none; }
+.srcbox { flex: 1; }
+.srcstate { font-size: 15px; margin-bottom: 4px; }
+.meter { height: 8px; background: var(--bg2); border-radius: 4px; overflow: hidden; margin: 6px 0 4px; }
+#level { height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), #94d82d, var(--warn)); transition: width .25s; }
+.invite { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
+#qr svg { width: 92px; height: 92px; background: #fff; padding: 5px; border-radius: 10px; display: block; }
+/* 设备卡片 */
+.dev { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; transition: border-color .2s, box-shadow .2s; }
+.dev.sel { border-color: var(--acc); box-shadow: 0 0 0 2px rgba(139,108,255,.25); }
+.dev .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dev .name { font-weight: 700; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; } .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .dot.warn { background: var(--warn); }
+.dev .ctl { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; margin-top: 6px; font-size: 13px; }
+.dev .ctl input[type=range] { width: 100%; }
+.dev .ctl input[type=number] { width: 78px; padding: 4px 8px; }
+.dev .acts { display: flex; gap: 6px; justify-content: flex-end; }
+.dev .acts button { padding: 4px 10px; font-size: 12px; }
+.chip { font-size: 11.5px; padding: 1px 8px; border-radius: 99px; background: var(--card2); color: var(--mut); white-space: nowrap; }
+.chip.ok { background: rgba(55,178,77,.16); color: #8ce99a; } .chip.warn { background: rgba(245,159,0,.16); color: #ffd43b; } .chip.bad { background: rgba(240,62,62,.18); color: #ffa8a8; }
+#calOut { margin-top: 4px; }
 #calOut table { width: 100%; border-collapse: collapse; margin-top: 6px; } #calOut td { padding: 4px; border-top: 1px solid var(--line); vertical-align: top; }
 #calOut ul { margin: 4px 0 4px 18px; padding: 0; }
-#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000c; padding: 10px 16px; border-radius: 10px; z-index: 9; max-width: 90vw; }
+.diag { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+/* 节点画面 */
+.step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); } .step:first-child { border-top: 0; } .step.ok { color: #8ce99a; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #000d; padding: 10px 16px; border-radius: 10px; z-index: 9; max-width: 90vw; }
+/* 窄屏（手机、小窗口）：四块改成上下排 */
+@media (max-width: 900px), (max-height: 560px) {
+  #hostView { height: auto; }
+  .grid4 { grid-template-columns: 1fr; grid-template-rows: none; }
+  .panel { overflow: visible; }
+  .cvwrap { min-height: 0; aspect-ratio: 10 / 7; flex: none; }
+  .scroll { overflow: visible; }
+  .bar { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -52,51 +102,54 @@ a { color: #a99bff; word-break: break-all; }
   </div>
 </section>
 
-<!-- 控制端 -->
+<!-- 控制端：四宫格 -->
 <section id="hostView" hidden>
-  <div class="top">
-    <div><div class="muted small">房间码</div><div id="roomCode" class="code"></div></div>
-    <div id="qr"></div>
-    <div class="grow"><div id="hConn" class="small">连接中…</div><a id="joinUrl" class="small" target="_blank"></a><div class="muted small">其他设备扫二维码，或打开链接后按“加入”。</div></div>
-  </div>
+  <header class="bar">
+    <div class="brand">SoundMesh <span class="ver">2</span></div>
+    <div class="roomchip"><span class="muted small">房间</span> <b id="roomCode"></b></div>
+    <div id="hConn" class="small grow">连接中…</div>
+    <button id="copyLink" class="ghost small">🔗 复制加入链接</button>
+  </header>
+  <main class="grid4">
+    <section class="panel" id="pPlace">
+      <div class="phead"><h3>📍 摆位置</h3>
+        <div class="seg" role="tablist"><button id="modeRoom" class="on">🏠 房间</button><button id="modeDesk">🖥 桌面</button></div>
+      </div>
+      <div class="cvwrap"><canvas id="room"></canvas><div id="cvHint" class="cvhint"></div></div>
+      <label class="small toggle"><input type="checkbox" id="distComp" /><span></span> 按距离自动补偿（近的等远的，声音同时到你耳朵；校准过的以校准为准）</label>
+    </section>
 
-  <div class="card">
-    <h3>🎵 声音来源</h3>
-    <div id="srcState">⚪ 还没有声音来源</div>
-    <div class="meter"><div id="level"></div></div>
-    <div class="row">
-      <button id="shareBtn" class="primary">共享电脑声音</button><button id="stopBtn" hidden>停止</button>
-      <span id="ldInfo" class="muted small"></span>
-    </div>
-    <div class="muted small">选要播放的那个<b>分页</b>（例如 YouTube），并打开“<b>同时共享分页音频</b>”。装了 SoundMesh 扩展的话，在影片分页按扩展图标送声音，就不会出现“正在共享”的提示条。声音以 <b>48kHz / 16 位无损</b>送出，不做任何音效处理。</div>
-    <label class="small"><input type="checkbox" id="selfOn" /> 这台电脑也出声</label>
-  </div>
+    <section class="panel" id="pSource">
+      <div class="phead"><h3>🎵 声音来源</h3><span id="ldInfo" class="muted small"></span></div>
+      <div class="srcbox">
+        <div id="srcState" class="srcstate">⚪ 还没有声音来源</div>
+        <div class="meter"><div id="level"></div></div>
+        <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
+        <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
+        <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
+      </div>
+      <div class="invite">
+        <div id="qr"></div>
+        <div class="grow"><div class="small"><b>加入其他设备</b></div><div class="muted small">手机、平板扫这个二维码，按“加入并开启声音”。</div><a id="joinUrl" class="small" target="_blank"></a></div>
+      </div>
+    </section>
 
-  <div class="card">
-    <h3>📍 摆位置 <span class="muted small">拖动圆点到设备实际的位置（中间黄色是你，一格 1 米）</span></h3>
-    <canvas id="room"></canvas>
-    <label class="small"><input type="checkbox" id="distComp" /> 按距离自动补偿（近的设备稍微等远的，声音同时到你耳朵；校准过的设备以校准为准）</label>
-  </div>
+    <section class="panel" id="pDevices">
+      <div class="phead"><h3>🎚 设备</h3><span id="devCount" class="muted small"></span></div>
+      <div id="devList" class="scroll"></div>
+    </section>
 
-  <div class="card">
-    <h3>🎚 设备 <span id="devCount" class="muted small"></span></h3>
-    <div id="devList"></div>
-  </div>
-
-  <div class="card">
-    <h3>🎯 自动校准</h3>
-    <div class="muted small">把录音设备放在<b>你听的位置</b>，按开始。约 1–2 分钟，期间音乐暂停、各设备轮流发出“沙沙”声，请保持安静。</div>
-    <div class="row">
-      <label class="small">录音用 <select id="calMic"></select></label>
-      <button id="calBtn" class="primary">开始校准</button><button id="calUndo" hidden>撤销</button><button id="calReset" class="small">清除校准</button>
-    </div>
-    <div id="calOut" class="small"></div>
-  </div>
-
-  <div class="card">
-    <button id="diagBtn" class="small">📋 诊断资料（有问题时复制给我）</button>
-    <textarea id="diagOut" hidden rows="8" readonly></textarea>
-  </div>
+    <section class="panel" id="pCal">
+      <div class="phead"><h3>🎯 自动校准</h3></div>
+      <div class="muted small">把录音设备放在<b>你听的位置</b>再按开始。约 1–2 分钟，期间音乐暂停、各设备轮流发出“沙沙”声，请保持安静。</div>
+      <div class="row">
+        <select id="calMic" title="用哪个麦克风录音"></select>
+        <button id="calBtn" class="primary">开始校准</button><button id="calUndo" class="ghost" hidden>撤销</button><button id="calReset" class="ghost small">清除校准</button>
+      </div>
+      <div id="calOut" class="small scroll"></div>
+      <div class="diag"><button id="diagBtn" class="ghost small">📋 诊断资料（有问题时复制给我）</button><textarea id="diagOut" hidden rows="6" readonly></textarea></div>
+    </section>
+  </main>
 </section>
 
 <!-- 播放节点 -->
@@ -3523,7 +3576,7 @@ const host = {
     const url = `${location.origin}${location.pathname}?r=${code}${new URLSearchParams(location.search).get('peer') ? '&peer=' + new URLSearchParams(location.search).get('peer') : ''}${new URLSearchParams(location.search).get('relay') ? '&relay=' + new URLSearchParams(location.search).get('relay') : ''}`;
     $('#roomCode').textContent = code; $('#joinUrl').textContent = url; $('#joinUrl').href = url;
     try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); $('#qr').innerHTML = q.createSvgTag(4, 0); } catch {}
-    this.settings = store.get('sm2-settings', { selfOn: true, distComp: true });
+    this.settings = { selfOn: true, distComp: true, mode: 'room', ...store.get('sm2-settings', {}) };
     $('#selfOn').checked = this.settings.selfOn; $('#distComp').checked = this.settings.distComp;
     // 这台电脑自己也是一台喇叭
     this.selfPlayer = new Player({ now: hostNow, synced: true });
@@ -3541,8 +3594,8 @@ const host = {
     window.addEventListener('message', (e) => { const d = e.data; if (e.source === window && d?.__soundmesh === 'tabStream' && d.id) this.share(() => this.cap.startTab(d.id, d.title)); });
     document.addEventListener('pointerdown', () => this.selfPlayer.unlock().then(() => this.render()).catch(() => {}), { once: true });
     setInterval(() => this.tick(), 1000);
-    this.bindUI();
     this.canvas.init(this);
+    this.bindUI();
     this.render();
     window.smHost = this;
   },
@@ -3828,6 +3881,11 @@ const host = {
     $('#selfOn').onchange = (e) => { this.settings.selfOn = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     $('#distComp').onchange = (e) => { this.settings.distComp = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     $('#calBtn').onclick = () => this.calibrate();
+    const setMode = (m) => { this.settings.mode = m; store.set('sm2-settings', this.settings); $('#modeRoom').classList.toggle('on', m === 'room'); $('#modeDesk').classList.toggle('on', m === 'desk'); this.canvas.fit(); this.canvas.draw(); };
+    $('#modeRoom').onclick = () => setMode('room'); $('#modeDesk').onclick = () => setMode('desk');
+    setMode(this.settings.mode || 'room');
+    $('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText($('#joinUrl').href); toast('已复制加入链接'); } catch { toast($('#joinUrl').href); } };
+    $('#devList').addEventListener('pointerdown', (e) => { if (e.target.closest('input,button')) return; const did = e.target.closest('[data-did]')?.dataset.did; if (did) this.select(did); });
     $('#calUndo').onclick = () => { if (!this.undo) return; for (const [d, b] of this.undo) { d.trim = b.trim; d.calibrated = b.calibrated; this.save(d); } this.undo = null; $('#calUndo').hidden = true; $('#calOut').textContent = '已撤销校准'; this.publish(); };
     $('#calReset').onclick = () => { for (const d of this.devs.values()) { d.trim = 0; d.calibrated = false; this.save(d); } $('#calOut').textContent = '已清除所有校准，改用位置估算'; this.publish(); };
     $('#devList').addEventListener('input', (e) => {
@@ -3865,65 +3923,108 @@ const host = {
     $('#devCount').textContent = `${devs.filter((d) => this.online(d)).length} 台在线`;
     const html = devs.map((d) => {
       const s = d.stats || {}, on = this.online(d), p = this.planOf(d);
+      const ready = d.did === 'self' ? on && this.selfPlayer.running : on && s.synced && s.unlocked && !s.hidden;
       const chips = d.did === 'self'
-        ? [this.settings.selfOn ? (this.selfPlayer.running ? '<span class="chip ok">🔊 出声中</span>' : '<span class="chip warn">点一下网页开启电脑声音</span>') : '<span class="chip">不出声</span>']
+        ? [this.settings.selfOn ? (this.selfPlayer.running ? '<span class="chip ok">出声中</span>' : '<span class="chip warn">点一下网页开启电脑声音</span>') : '<span class="chip">不出声</span>']
         : !on ? ['<span class="chip bad">离线</span>']
-        : [`<span class="chip ok">已连接 · ${esc(d.via || '')}</span>`,
-          s.synced ? '<span class="chip ok">已对时</span>' : '<span class="chip warn">对时中</span>',
-          s.unlocked ? '<span class="chip ok">🔊 声音已开启</span>' : '<span class="chip warn">等它点一下开启声音</span>',
+        : [`<span class="chip">${esc(d.via || '')}</span>`,
+          s.synced ? '' : '<span class="chip warn">对时中</span>',
+          s.unlocked ? '' : '<span class="chip warn">等它点一下开启声音</span>',
           s.hidden ? '<span class="chip bad">在后台/锁屏</span>' : '',
-          d.choked > 20 ? '<span class="chip bad">网络太慢，送不过去</span>' : ''];
-      const net = d.did === 'self' ? '' : on ? `往返 ${s.rtt ?? '—'} ms · 抖动 ${s.jitter ?? '—'} ms · 收到 ${s.got ?? 0} 段 · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0}` : '';
-      return `<div class="dev" data-did="${d.did}"><div class="row"><b>${TYPE[d.type] || ''} ${esc(d.name)}</b>${chips.join('')}</div>
-        <div class="muted small">${net}${net ? ' · ' : ''}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
-        <div class="row"><label>音量 <input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span></label>
-        <label>延迟微调 <input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim" style="width:80px"> ms</label>
-        <button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</div></div>`;
+          d.choked > 20 ? '<span class="chip bad">网络太慢</span>' : '',
+          ready ? '<span class="chip ok">正常</span>' : ''];
+      const net = d.did === 'self' || !on ? '' : `往返 ${s.rtt ?? '—'} ms · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0} · `;
+      return `<div class="dev${this.sel === d.did ? ' sel' : ''}" data-did="${d.did}">
+        <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><span class="name">${TYPE[d.type]?.slice(0, 2) || ''} ${esc(d.name)}</span>${chips.join('')}</div>
+        <div class="muted small">${net}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
+        <div class="ctl"><span>音量</span><input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span>
+          <span>微调</span><span><input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim"> ms</span>
+          <span class="acts"><button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</span></div></div>`;
     }).join('');
     if (!$('#devList').contains(document.activeElement) && $('#devList').dataset.h !== html) { $('#devList').innerHTML = html; $('#devList').dataset.h = html; }
     this.canvas.draw();
   },
 
-  // ---------- 画布：拖动设备位置（以“你”在中心，1 格 = 1 米） ----------
+  // ---------- 画布：拖动设备位置（“你”在原点；房间模式 1 格 = 1 米，桌面模式 1 格 = 10 公分） ----------
   canvas: {
+    VIEWS: { room: { cx: 0, cy: 0, hw: 5, hh: 3.5, grid: 1 }, desk: { cx: 0, cy: -0.3, hw: 0.8, hh: 0.5, grid: 0.1 } },
     init(h) {
       this.h = h; this.cv = $('#room'); this.drag = null;
-      const pos = (e) => { const r = this.cv.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * this.cv.width, ((e.clientY - r.top) / r.height) * this.cv.height]; };
+      const pos = (e) => { const r = this.cv.getBoundingClientRect(), k = this.cv.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
       this.cv.addEventListener('pointerdown', (e) => {
         const [px, py] = pos(e);
-        for (const d of h.devs.values()) { const [x, y] = this.toPx(d); if (Math.hypot(px - x, py - y) < 26) { this.drag = d; this.cv.setPointerCapture(e.pointerId); e.preventDefault(); return; } }
+        for (const d of [...h.devs.values()].reverse()) { const [x, y] = this.toPx(d); if (Math.hypot(px - x, py - y) < 30 * this.dpr) { this.drag = d; this.moved = false; this.cv.setPointerCapture(e.pointerId); this.cv.style.cursor = 'grabbing'; e.preventDefault(); return; } }
+        h.select(null);
       });
       this.cv.addEventListener('pointermove', (e) => {
         if (!this.drag) return;
-        const [px, py] = pos(e), [x, y] = this.fromPx(px, py);
-        this.drag.x = Math.max(-5, Math.min(5, x)); this.drag.y = Math.max(-4, Math.min(4, y));
-        this.draw();
+        const [px, py] = pos(e), [x, y] = this.fromPx(px, py), v = this.view();
+        this.drag.x = Math.max(v.cx - v.hw, Math.min(v.cx + v.hw, x)); this.drag.y = Math.max(v.cy - v.hh, Math.min(v.cy + v.hh, y));
+        this.moved = true; this.draw();
       });
-      const end = () => { if (!this.drag) return; const d = this.drag; this.drag = null; h.save(d); h.publish(); };
+      const end = () => { if (!this.drag) return; const d = this.drag; this.drag = null; this.cv.style.cursor = ''; if (this.moved) { h.save(d); h.publish(); } h.select(d.did); };
       this.cv.addEventListener('pointerup', end); this.cv.addEventListener('pointercancel', end);
       new ResizeObserver(() => this.draw()).observe(this.cv);
     },
-    scale() { return this.cv.width / 10; },
-    toPx(d) { const s = this.scale(); return [this.cv.width / 2 + d.x * s, this.cv.height / 2 + d.y * s]; },
-    fromPx(px, py) { const s = this.scale(); return [(px - this.cv.width / 2) / s, (py - this.cv.height / 2) / s]; },
+    view() { return this.VIEWS[this.h.settings.mode] || this.VIEWS.room; },
+    // 切到桌面：在桌面范围外的设备排到桌子上
+    fit() {
+      const v = this.view(), out = [...this.h.devs.values()].filter((d) => Math.abs(d.x - v.cx) > v.hw || Math.abs(d.y - v.cy) > v.hh);
+      out.forEach((d, i) => {
+        if (this.h.settings.mode === 'desk') { const n = out.length; d.x = n === 1 ? 0 : -0.55 + (1.1 * i) / (n - 1); d.y = -0.42 + (i % 2) * 0.08; }
+        else { const ang = (i * 137.5 * Math.PI) / 180; d.x = Math.cos(ang) * 1.5; d.y = Math.sin(ang) * 1.5 - 0.5; }
+        this.h.save(d);
+      });
+      if (out.length) this.h.publish();
+    },
+    scale() { const v = this.view(); return Math.min(this.cv.width / (2 * v.hw), this.cv.height / (2 * v.hh)); },
+    toPx(d) { const v = this.view(), s = this.scale(); return [this.cv.width / 2 + (d.x - v.cx) * s, this.cv.height / 2 + (d.y - v.cy) * s]; },
+    fromPx(px, py) { const v = this.view(), s = this.scale(); return [(px - this.cv.width / 2) / s + v.cx, (py - this.cv.height / 2) / s + v.cy]; },
     draw() {
       const cv = this.cv; if (!cv) return;
-      const w = cv.clientWidth; if (w && cv.width !== Math.round(w * 2)) { cv.width = Math.round(w * 2); cv.height = Math.round(w * 2 * 0.7); }
-      const g = cv.getContext('2d'), s = this.scale();
-      g.clearRect(0, 0, cv.width, cv.height);
-      g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 1;
-      for (let x = -5; x <= 5; x++) { g.beginPath(); g.moveTo(cv.width / 2 + x * s, 0); g.lineTo(cv.width / 2 + x * s, cv.height); g.stroke(); }
-      for (let y = -4; y <= 4; y++) { g.beginPath(); g.moveTo(0, cv.height / 2 + y * s); g.lineTo(cv.width, cv.height / 2 + y * s); g.stroke(); }
-      g.font = `${Math.round(s * 0.28)}px system-ui`; g.textAlign = 'center';
-      g.fillStyle = '#ffd43b'; g.beginPath(); g.arc(cv.width / 2, cv.height / 2, s * 0.16, 0, 7); g.fill();
-      g.fillText('你', cv.width / 2, cv.height / 2 + s * 0.5);
-      for (const d of this.h.devs.values()) {
-        const [x, y] = this.toPx(d), on = this.h.online(d);
-        g.fillStyle = on ? '#7c5cff' : '#555'; g.beginPath(); g.arc(x, y, s * 0.22, 0, 7); g.fill();
-        g.fillStyle = '#fff'; g.fillText(d.name, x, y - s * 0.32);
-        g.fillStyle = 'rgba(255,255,255,.55)'; g.fillText(`${r1(Math.hypot(d.x, d.y))} m`, x, y + s * 0.5);
+      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      const W = Math.round(cv.clientWidth * this.dpr), H = Math.round(cv.clientHeight * this.dpr);
+      if (!W || !H) return;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const g = cv.getContext('2d'), s = this.scale(), v = this.view(), desk = this.h.settings.mode === 'desk', D = this.dpr;
+      g.clearRect(0, 0, W, H);
+      // 格线
+      const [x0] = this.fromPx(0, 0), [x1] = this.fromPx(W, 0), [, y0] = this.fromPx(0, 0), [, y1] = this.fromPx(0, H);
+      for (let gx = Math.ceil(x0 / v.grid) * v.grid; gx <= x1; gx += v.grid) { const [px] = this.toPx({ x: gx, y: 0 }); g.strokeStyle = Math.abs(gx) < 1e-6 ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke(); }
+      for (let gy = Math.ceil(y0 / v.grid) * v.grid; gy <= y1; gy += v.grid) { const [, py] = this.toPx({ x: 0, y: gy }); g.strokeStyle = Math.abs(gy) < 1e-6 ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; g.beginPath(); g.moveTo(0, py); g.lineTo(W, py); g.stroke(); }
+      // 桌子
+      if (desk) {
+        const [ax, ay] = this.toPx({ x: -0.7, y: -0.6 }), [bx, by] = this.toPx({ x: 0.7, y: -0.06 });
+        g.fillStyle = 'rgba(160,120,80,.16)'; g.strokeStyle = 'rgba(200,160,110,.45)'; g.lineWidth = 2 * D;
+        g.beginPath(); g.roundRect(ax, ay, bx - ax, by - ay, 10 * D); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(200,160,110,.6)'; g.font = `${12 * D}px system-ui`; g.textAlign = 'left'; g.fillText('桌子', ax + 8 * D, ay + 16 * D);
       }
+      // 每台设备到你的连线 + 你
+      const [lx, ly] = this.toPx({ x: 0, y: 0 });
+      for (const d of this.h.devs.values()) { const [x, y] = this.toPx(d); g.strokeStyle = 'rgba(139,108,255,.18)'; g.lineWidth = 1.5 * D; g.setLineDash([4 * D, 5 * D]); g.beginPath(); g.moveTo(lx, ly); g.lineTo(x, y); g.stroke(); }
+      g.setLineDash([]);
+      const grad = g.createRadialGradient(lx, ly, 0, lx, ly, 26 * D); grad.addColorStop(0, 'rgba(255,212,59,.35)'); grad.addColorStop(1, 'rgba(255,212,59,0)');
+      g.fillStyle = grad; g.beginPath(); g.arc(lx, ly, 26 * D, 0, 7); g.fill();
+      g.fillStyle = '#ffd43b'; g.beginPath(); g.arc(lx, ly, 8 * D, 0, 7); g.fill();
+      g.font = `600 ${13 * D}px system-ui`; g.textAlign = 'center'; g.fillText('你', lx, ly + 24 * D);
+      // 设备
+      for (const d of this.h.devs.values()) {
+        const [x, y] = this.toPx(d), on = this.h.online(d), sel = this.h.sel === d.did, r = 15 * D;
+        if (sel) { g.strokeStyle = 'rgba(139,108,255,.6)'; g.lineWidth = 3 * D; g.beginPath(); g.arc(x, y, r + 6 * D, 0, 7); g.stroke(); }
+        const gr = g.createLinearGradient(x - r, y - r, x + r, y + r); gr.addColorStop(0, on ? '#8b6cff' : '#4a4560'); gr.addColorStop(1, on ? '#5b8cff' : '#3a3650');
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+        g.font = `${14 * D}px system-ui`; g.fillText(d.type === 'phone' ? '📱' : d.type === 'tablet' ? '📟' : '💻', x, y + 5 * D);
+        g.fillStyle = '#fff'; g.font = `600 ${12.5 * D}px system-ui`; g.fillText(d.name, x, y - r - 7 * D);
+        const dist = Math.hypot(d.x, d.y);
+        g.fillStyle = 'rgba(255,255,255,.5)'; g.font = `${11.5 * D}px system-ui`; g.fillText(desk ? `${Math.round(dist * 100)} cm` : `${r1(dist)} m`, x, y + r + 15 * D);
+      }
+      $('#cvHint').textContent = desk ? '桌面模式：一格 10 公分 · 拖动设备到它在桌上的位置' : '房间模式：一格 1 米 · 拖动设备到它在房间里的位置';
     },
+  },
+  select(did) {
+    this.sel = did; this.canvas.draw();
+    for (const el of document.querySelectorAll('.dev')) el.classList.toggle('sel', el.dataset.did === did);
+    if (did) document.querySelector(`.dev[data-did="${did}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   },
 };
 
