@@ -242,46 +242,51 @@ export class TrysteroNodeLink extends EventTarget {
   close() { try { this.room?.leave(); } catch {} }
 }
 
-// 播放节点：先用 PeerJS；6 秒还连不上（或断线后 6 秒没恢复），自动改走备用通道
+// 播放节点：主通道（PeerJS）和备用通道（Trystero）同时尝试，谁先连上就用谁，另一条关掉。
+// 以前是“6 秒连不上就换另一条、再 6 秒又换回来”：网络慢的时候两条都还没连好就被切掉，会一直来回换、等很久。
 export class AutoNodeLink extends EventTarget {
   constructor(code, helloFn) {
     super();
     this.code = code; this.helloFn = helloFn;
-    this.use(new NodeLink(code, helloFn));
-    this.armFallback();
+    this.cur = null; this.cands = [];
+    this.race();
   }
   get connected() { return !!this.cur?.connected; }
   get via() { return this.cur?.via; }
-  use(link) {
-    this.cur = link;
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  race() {
+    clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost);
+    for (const c of this.cands) try { c.close(); } catch {}
+    this.cands = []; this.cur = null;
+    this.emit('status', 'connecting');
+    this.add(new NodeLink(this.code, this.helloFn));
+    // 备用通道晚 2 秒起跑（主通道通常比较快；两条一起连上会浪费）
+    if (window.Trystero) this.t2 = setTimeout(() => { if (!this.cur) { this.add(new TrysteroNodeLink(this.code, this.helloFn)); this.emit('status', 'fallback'); } }, 2000);
+    // 40 秒两条都没连上：全部重来
+    this.tAll = setTimeout(() => { if (!this.cur) this.race(); }, 40000);
+  }
+  add(link) {
+    this.cands.push(link);
     for (const ev of ['msg', 'bin']) link.addEventListener(ev, (e) => { if (this.cur === link) this.dispatchEvent(new CustomEvent(ev, { detail: e.detail })); });
     link.addEventListener('status', (e) => {
-      if (this.cur !== link) return;
-      this.dispatchEvent(new CustomEvent('status', { detail: e.detail }));
-      if (e.detail === 'open') { clearTimeout(this.fbTimer); this.fbTimer = null; }
-      else if (!link.connected && !this.fbTimer) this.armFallback(); // 已经在倒计时就不要重置
+      const st = e.detail;
+      if (st === 'open') {
+        if (!this.cur) {
+          this.cur = link; clearTimeout(this.t2); clearTimeout(this.tAll);
+          for (const o of this.cands) if (o !== link) try { o.close(); } catch {}
+          this.cands = [link];
+        }
+        if (this.cur === link) { clearTimeout(this.tLost); this.emit('status', 'open'); }
+        return;
+      }
+      if (this.cur === link) {
+        this.emit('status', st);
+        // 用中的通道断了：给它 5 秒自己重连，不行就两条重新竞赛
+        if (st === 'lost') { clearTimeout(this.tLost); this.tLost = setTimeout(() => { if (this.cur === link && !link.connected) this.race(); }, 5000); }
+      } else if (!this.cur && st !== 'connecting' && link === this.cands[0]) this.emit('status', st); // 还没连上时显示主通道的状态（找不到房间等）
     });
   }
-  armFallback() {
-    clearTimeout(this.fbTimer);
-    this.fbTimer = setTimeout(() => {
-      this.fbTimer = null;
-      if (this.cur.connected || !window.Trystero) return;
-      const old = this.cur;
-      const next = old.via === 'peerjs' ? new TrysteroNodeLink(this.code, this.helloFn) : new NodeLink(this.code, this.helloFn);
-      old.close();
-      this.use(next);
-      this.dispatchEvent(new CustomEvent('status', { detail: next.via === 'backup' ? 'fallback' : 'connecting' }));
-      this.armFallback();
-    }, 6000);
-  }
-  send(msg) { this.cur.send(msg); }
-  // 连接“假死”（Wi-Fi 闪断后浏览器还以为连着）：立刻换一条新连接，不等浏览器 30 秒后才发现
-  kick() {
-    const old = this.cur, next = new old.constructor(this.code, this.helloFn);
-    old.close();
-    this.use(next);
-    this.dispatchEvent(new CustomEvent('status', { detail: 'lost' }));
-    this.armFallback();
-  }
+  send(msg) { this.cur?.send(msg); }
+  // 连接“假死”（Wi-Fi 闪断后浏览器还以为连着）：马上重新竞赛，不等浏览器 30 秒后才发现
+  kick() { this.emit('status', 'lost'); this.race(); }
 }

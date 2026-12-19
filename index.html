@@ -4930,48 +4930,53 @@ class TrysteroNodeLink extends EventTarget {
   close() { try { this.room?.leave(); } catch {} }
 }
 
-// 播放节点：先用 PeerJS；6 秒还连不上（或断线后 6 秒没恢复），自动改走备用通道
+// 播放节点：主通道（PeerJS）和备用通道（Trystero）同时尝试，谁先连上就用谁，另一条关掉。
+// 以前是“6 秒连不上就换另一条、再 6 秒又换回来”：网络慢的时候两条都还没连好就被切掉，会一直来回换、等很久。
 class AutoNodeLink extends EventTarget {
   constructor(code, helloFn) {
     super();
     this.code = code; this.helloFn = helloFn;
-    this.use(new NodeLink(code, helloFn));
-    this.armFallback();
+    this.cur = null; this.cands = [];
+    this.race();
   }
   get connected() { return !!this.cur?.connected; }
   get via() { return this.cur?.via; }
-  use(link) {
-    this.cur = link;
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  race() {
+    clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost);
+    for (const c of this.cands) try { c.close(); } catch {}
+    this.cands = []; this.cur = null;
+    this.emit('status', 'connecting');
+    this.add(new NodeLink(this.code, this.helloFn));
+    // 备用通道晚 2 秒起跑（主通道通常比较快；两条一起连上会浪费）
+    if (window.Trystero) this.t2 = setTimeout(() => { if (!this.cur) { this.add(new TrysteroNodeLink(this.code, this.helloFn)); this.emit('status', 'fallback'); } }, 2000);
+    // 40 秒两条都没连上：全部重来
+    this.tAll = setTimeout(() => { if (!this.cur) this.race(); }, 40000);
+  }
+  add(link) {
+    this.cands.push(link);
     for (const ev of ['msg', 'bin']) link.addEventListener(ev, (e) => { if (this.cur === link) this.dispatchEvent(new CustomEvent(ev, { detail: e.detail })); });
     link.addEventListener('status', (e) => {
-      if (this.cur !== link) return;
-      this.dispatchEvent(new CustomEvent('status', { detail: e.detail }));
-      if (e.detail === 'open') { clearTimeout(this.fbTimer); this.fbTimer = null; }
-      else if (!link.connected && !this.fbTimer) this.armFallback(); // 已经在倒计时就不要重置
+      const st = e.detail;
+      if (st === 'open') {
+        if (!this.cur) {
+          this.cur = link; clearTimeout(this.t2); clearTimeout(this.tAll);
+          for (const o of this.cands) if (o !== link) try { o.close(); } catch {}
+          this.cands = [link];
+        }
+        if (this.cur === link) { clearTimeout(this.tLost); this.emit('status', 'open'); }
+        return;
+      }
+      if (this.cur === link) {
+        this.emit('status', st);
+        // 用中的通道断了：给它 5 秒自己重连，不行就两条重新竞赛
+        if (st === 'lost') { clearTimeout(this.tLost); this.tLost = setTimeout(() => { if (this.cur === link && !link.connected) this.race(); }, 5000); }
+      } else if (!this.cur && st !== 'connecting' && link === this.cands[0]) this.emit('status', st); // 还没连上时显示主通道的状态（找不到房间等）
     });
   }
-  armFallback() {
-    clearTimeout(this.fbTimer);
-    this.fbTimer = setTimeout(() => {
-      this.fbTimer = null;
-      if (this.cur.connected || !window.Trystero) return;
-      const old = this.cur;
-      const next = old.via === 'peerjs' ? new TrysteroNodeLink(this.code, this.helloFn) : new NodeLink(this.code, this.helloFn);
-      old.close();
-      this.use(next);
-      this.dispatchEvent(new CustomEvent('status', { detail: next.via === 'backup' ? 'fallback' : 'connecting' }));
-      this.armFallback();
-    }, 6000);
-  }
-  send(msg) { this.cur.send(msg); }
-  // 连接“假死”（Wi-Fi 闪断后浏览器还以为连着）：立刻换一条新连接，不等浏览器 30 秒后才发现
-  kick() {
-    const old = this.cur, next = new old.constructor(this.code, this.helloFn);
-    old.close();
-    this.use(next);
-    this.dispatchEvent(new CustomEvent('status', { detail: 'lost' }));
-    this.armFallback();
-  }
+  send(msg) { this.cur?.send(msg); }
+  // 连接“假死”（Wi-Fi 闪断后浏览器还以为连着）：马上重新竞赛，不等浏览器 30 秒后才发现
+  kick() { this.emit('status', 'lost'); this.race(); }
 }
 
 // ===== live.js =====
@@ -5704,7 +5709,7 @@ const host = {
     } else if (msg.t === 'stats' && H.devices[c.did]) {
       const prevLate = H.devices[c.did].stats?.live?.late;
       const wasHidden = H.devices[c.did].stats?.hidden;
-      H.devices[c.did].stats = msg.stats || {};
+      H.devices[c.did].stats = msg.stats || {}; H.devices[c.did].statsAt = Date.now();
       // 有手机切到后台：它的网页会被系统降速，先把缓冲提到至少 800ms 给它留余量
       if (H.autoDelay && !this.calibrating && this.live.running && msg.stats?.hidden && !wasHidden && H.liveDelay < 1500) {
         H.liveDelay = 1500; this.lastBump = Date.now();
@@ -6699,13 +6704,14 @@ const host = {
   },
 
   // 量一轮：每台设备出声 reps 次（轮流、间隔 1 秒），返回每台“听到时刻 - 串流时间”（毫秒，只有彼此相比才有意义）
-  async measureStream(devs, micId, reps, out, label) {
+  async measureStream(devs, micId, reps, out, label, gap = 1500) {
     await this.settle(out);
     const mic = await this.openMic(micId);
-    const ld = H.liveDelay, GAP = 1500; // 1.5 秒一次：指纹 + 房间回音约 0.45 秒，各设备延迟差到 0.7 秒也不会互相重叠
+    // 第一轮 1.5 秒一次：指纹 + 房间回音约 0.45 秒，各设备延迟差到 0.7 秒也不会互相重叠；之后各设备已经差不多对齐，0.7 秒就够
+    const ld = H.liveDelay, GAP = gap;
     // 每次出声的时间加上随机偏移：其他设备的声音就不会刚好排成和这台一样的节奏，被误认成这台（离麦克风近的设备可能大声十倍）
     const T0 = hostNow() + 600, sched = [];
-    for (let r = 0; r < reps; r++) devs.forEach((d, i) => sched.push({ did: d.id, d, ts: T0 + (r * devs.length + i) * GAP + Math.random() * 300 }));
+    for (let r = 0; r < reps; r++) devs.forEach((d, i) => sched.push({ did: d.id, d, ts: T0 + (r * devs.length + i) * GAP + Math.random() * (GAP > 1000 ? 300 : 200) }));
     // 不猜每台什么时候会被听到：在“缓冲 - 0.3 秒”到“缓冲 + 1.8 秒”之间全部搜索（涵盖任何延迟微调和蓝牙延迟）
     const lo = ld - 300, hi = ld + 1800;
     const end = Math.max(...sched.map((x) => x.ts)) + hi + 250;
@@ -6731,6 +6737,37 @@ const host = {
     });
   },
 
+  // 校准前检查每台设备：声音有没有被浏览器挡住、是不是在后台/锁屏、有没有静音、连接是不是还活着、有没有在收串流。
+  // 有问题的列出“哪一台、为什么、怎么做”，最多等 20 秒（修好会自动继续），之后先校准没问题的设备
+  async preflight(devs, out) {
+    const why = (d) => {
+      if (d.muted || d.volume === 0) return '它被设成静音 / 音量 0：在画布上把它的音量打开';
+      if (d.id === 'self') return this.selfEngine && this.selfEngine.ctx.state !== 'running' ? '电脑这边的声音还没开启：在这个网页上点一下' : null;
+      const s = d.stats || {}, age = Date.now() - (d.statsAt || 0);
+      if (age > 6000) return '收不到它的回报（连接可能卡住了）：在那台设备上重新整理 SoundMesh 网页';
+      if (!s.unlocked) return '它的声音被浏览器挡住了：在那台设备的 SoundMesh 画面上点一下';
+      if (s.hidden && !s.bg) return '它的 SoundMesh 在后台或锁屏了：切回前台、保持亮屏';
+      if (this.live.running && s.live && d.__got0 !== undefined && s.live.got === d.__got0) return '它收不到音乐串流（连接卡住了）：在那台设备上重新整理网页';
+      return null;
+    };
+    this.selfEngine?.ctx.resume().catch(() => {});
+    this.link?.broadcast({ t: 'wake' });
+    for (const d of devs) d.__got0 = d.stats?.live?.got;
+    await sleep(1600);
+    const t0 = Date.now();
+    let bad = devs.map((d) => [d, why(d)]).filter((x) => x[1]);
+    while (bad.length && Date.now() - t0 < 20000) {
+      const left = Math.ceil((20000 - (Date.now() - t0)) / 1000);
+      out(`🔎 校准前检查：这些设备现在可能发不出声音——<ul style="margin:4px 0 4px 18px">${bad.map(([d, w]) => `<li><b>${esc(d.name)}</b>：${w}</li>`).join('')}</ul><div class="muted">修好后会自动开始；${left} 秒后先校准其他设备。</div>`);
+      await sleep(1000);
+      if ((Date.now() - t0) % 4000 < 1000) this.link?.broadcast({ t: 'wake' });
+      for (const d of devs) if (d.stats?.live) d.__got0 = d.__got0 ?? d.stats.live.got;
+      bad = devs.map((d) => [d, why(d)]).filter((x) => x[1]);
+    }
+    for (const d of devs) delete d.__got0;
+    return { ok: devs.filter((d) => !bad.some((b) => b[0] === d)), bad };
+  },
+
   async streamCalibrate() {
     if (this.calibrating) return;
     const out = (h) => ($('#calibOut').innerHTML = h);
@@ -6739,6 +6776,12 @@ const host = {
     const devs = Object.values(H.devices).filter((d) => d.online && (d.id !== 'self' || this.selfEngine));
     if (!devs.length) return toast('还没有在线的播放设备');
     if (micId !== 'self' && ![...this.link?.clients.values() || []].some((c) => c.did === micId)) return toast('选的录音设备不在线');
+    this.calibrating = true; for (const b of ['#calibBtn', '#musicCalBtn', '#checkBtn']) $(b) && ($(b).disabled = true);
+    const pre = await this.preflight(devs, out);
+    this.calibrating = false; for (const b of ['#calibBtn', '#musicCalBtn', '#checkBtn']) $(b) && ($(b).disabled = false);
+    if (pre.ok.length < 2) { out(`⚠️ 至少要两台设备能出声才能对齐。${pre.bad.map(([d, w]) => `<div><b>${esc(d.name)}</b>：${w}</div>`).join('')}`); return; }
+    const skipped = pre.bad;
+    devs.splice(0, devs.length, ...pre.ok);
     this.calibPrep();
     this.calibrating = true; for (const b of ['#calibBtn', '#musicCalBtn', '#checkBtn']) $(b) && ($(b).disabled = true);
     const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
@@ -6748,10 +6791,17 @@ const host = {
     try {
       out('🎙 打开麦克风中…（如果弹出权限询问，请点“允许”）');
       // 整个校准期间由校准串流接管（中间是静音），先送 1.5 秒让所有设备从音乐切换过来、稳定下来
+      const got0 = new Map(devs.map((d) => [d, d.stats?.live?.got]));
       this.calStreamStart(devs);
-      await sleep(1500);
+      await sleep(2600); // 等设备至少回报一次状态
+      // 确认每台设备真的收到校准串流：显示“已连接”但数据过不去的，先排除并说明
+      const noData = devs.filter((d) => d.id !== 'self' && got0.get(d) !== undefined && d.stats?.live && d.stats.live.got === got0.get(d));
+      for (const d of noData) { skipped.push([d, '它收不到校准用的串流（显示已连接，但数据传不过去）：在那台设备上重新整理网页再试']); devs.splice(devs.indexOf(d), 1); }
+      if (devs.length < 2) throw new Error(`能收到串流的设备不到两台。${noData.map((d) => d.name).join('、')} 收不到数据：在那台设备上重新整理网页再试`);
       for (let it = 1; it <= 6 && !done; it++) {
-        rows = await this.measureStream(devs, micId, 4, out, it === 1 ? '测量' : `调整后再量一次（第 ${it} 轮）`);
+        // 上一轮每台都量到了（之后已经调到差不多对齐）：这一轮间隔可以缩短，快一倍以上
+        const near = rows && rows.every((r) => r.ok || r.rough !== null);
+        rows = await this.measureStream(devs, micId, 4, out, it === 1 ? '测量' : `调整后再量一次（第 ${it} 轮）`, near ? 700 : 1500);
         if (!firstRows) firstRows = rows;
         let good = rows.filter((r) => r.ok);
         warnLost = rows.filter((r) => !r.ok);
@@ -6764,7 +6814,7 @@ const host = {
           const nl = new Map(all.map(([r, v]) => [r.d, r.d.latencyMs + (E0 - v)])), mn = Math.min(...nl.values());
           for (const [d, v] of nl) d.latencyMs = r2(Math.max(0, Math.min(1000, v - mn)));
           this.changed(); this.lastWire = ''; this.publish();
-          out('⏳ 先粗调，等各设备套用新设置…'); await sleep(3000);
+          out('⏳ 先粗调，等各设备套用新设置…'); await sleep(1500);
           continue;
         }
         if (good.length < 2) break;
@@ -6782,9 +6832,10 @@ const host = {
         for (const [d, v] of nl) d.latencyMs = r2(Math.max(0, Math.min(1000, v - mn)));
         this.changed(); this.lastWire = ''; this.publish();
         out('⏳ 已调整，等各设备套用新设置…');
-        await sleep(3000);
+        await sleep(1500);
       }
       const name = (d) => esc(d.name);
+      const skippedHtml = () => skipped.length ? `<div style="margin-top:6px;color:var(--warn,#f59f00)">⚠️ 这次没有校准：${skipped.map(([d, w]) => `<div><b>${esc(d.name)}</b>：${w}</div>`).join('')}</div>` : '';
       const first = firstRows || [], firstGood = first.filter((r) => r.ok);
       const fE = firstGood.length ? Math.max(...firstGood.map((r) => r.val)) : 0;
       const last = new Map((rows || []).map((r) => [r.d, r]));
@@ -6850,16 +6901,16 @@ const host = {
         ? `<div style="color:var(--bad);margin-top:6px">⚠️ <b>还听到一份不经过 SoundMesh 的同一首歌</b>（比所有设备早很多）。这通常是<b>电脑自己还在直接放 YouTube</b>：它不受 SoundMesh 控制，会听起来像某一台特别早。解决：改用 SoundMesh 扩展来分享（会自动把原分页静音），或在 Windows 音量混合器里把这个浏览器分页的声音关掉（只关原分页，不要关 SoundMesh 自己）。</div>` : '';
       if (done) {
         out(`✅ 校准完成：实际量到各设备之间最多差 <b>${hist[hist.length - 1].toFixed(2)} ms</b>${hist.length > 1 ? '（调整后重新量过确认）' : '（本来就已经对齐）'}${warnLost.length ? `，但 ${warnLost.map((r) => name(r.d)).join('、')} 没听到，没有调整它` : ''}
-          ${table}${trend}${musicHtml}${earlyHtml}<div class="muted" style="margin-top:4px">测的是在麦克风位置听到的时间，请在麦克风的位置听（声音每 1 ms 走 34 cm）。</div>`);
+          ${table}${skippedHtml()}${trend}${musicHtml}${earlyHtml}<div class="muted" style="margin-top:4px">测的是在麦克风位置听到的时间，请在麦克风的位置听（声音每 1 ms 走 34 cm）。</div>`);
         $('#calibUndo').hidden = false; this.calUndo = before;
       } else if (stuck) {
-        out(`⚠️ 调整了但没有变化，可能有设备没有套用新设置。${table}${trend}<div class="muted">请截图给我。</div>`);
+        out(`⚠️ 调整了但没有变化，可能有设备没有套用新设置。${table}${skippedHtml()}${trend}<div class="muted">请截图给我。</div>`);
         this.calUndo = before; $('#calibUndo').hidden = false;
       } else if (hist.length) {
-        out(`⚠️ 调了 ${hist.length} 轮还没收敛到 1 ms 内（目前最多差 ${hist[hist.length - 1].toFixed(2)} ms）。${table}${trend}<div class="muted">可以再按一次继续；如果每次都差很多，请截图给我。</div>`);
+        out(`⚠️ 调了 ${hist.length} 轮还没收敛到 1 ms 内（目前最多差 ${hist[hist.length - 1].toFixed(2)} ms）。${table}${skippedHtml()}${trend}<div class="muted">可以再按一次继续；如果每次都差很多，请截图给我。</div>`);
         this.calUndo = before; $('#calibUndo').hidden = false;
       } else {
-        out(`⚠️ 需要至少两台设备被听清楚才能对齐。${table}`);
+        out(`⚠️ 需要至少两台设备被听清楚才能对齐。${table}${skippedHtml()}`);
       }
       this.changed();
     } catch (e) {
@@ -7507,7 +7558,7 @@ const node = {
     this.link = new AutoNodeLink(code, () => ({ t: 'hello', did: this.did, name: this.name, type: detectDeviceType(), opus }));
     this.link.addEventListener('status', (e) => {
       const s = e.detail;
-      this.linkStatus = s === 'open' && this.link.via === 'backup' ? '已连接控制端（备用通道）' : { open: '已连接控制端', connecting: '连接中…', fallback: '主通道连不上，正在改走备用通道…', lost: '连接断开，重连中…', 'no-host': '找不到这个房间（控制端没打开或房间码不对），重试中…', 'signal-error': '连不上信令服务器，重试中…' }[s] || s;
+      this.linkStatus = s === 'open' && this.link.via === 'backup' ? '已连接控制端（备用通道）' : { open: '已连接控制端', connecting: '连接中…', fallback: '连接中…（主通道和备用通道同时在试）', lost: '连接断开，重连中…', 'no-host': '找不到这个房间（控制端没打开或房间码不对），重试中…', 'signal-error': '连不上信令服务器，重试中…' }[s] || s;
       if (s === 'open') { this.clock.reset(); this.burst(16); for (const f of this.files.values()) if (!f.done) this.link.send({ t: 'getFile', id: f.id }); }
       this.render();
     });
@@ -7541,6 +7592,9 @@ const node = {
     } else if (m.t === 'beep') {
       this.engine.beep();
       const el = $('#nodeMain'); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    } else if (m.t === 'wake') { // 校准前检查：恢复声音、保持亮屏、马上回报状态
+      this.engine.ctx.resume().catch(() => {}); this.keepAwake();
+      this.sendStats(); setTimeout(() => this.sendStats(), 600);
     } else if (m.t === 'hush') {
       this.engine.hush(!!m.on, m.at);
     } else if (m.t === 'lyrics') {
