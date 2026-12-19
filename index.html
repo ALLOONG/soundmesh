@@ -4160,7 +4160,7 @@ const host = {
         : [`<span class="chip">${esc(d.via || '')}</span>`,
           s.synced ? '' : '<span class="chip warn">对时中</span>',
           s.unlocked ? '' : '<span class="chip warn">等它点一下开启声音</span>',
-          s.hidden ? '<span class="chip bad">在后台/锁屏</span>' : '',
+          s.hidden ? '<span class="chip bad">在后台/锁屏</span>' : s.awake === false ? '<span class="chip warn">可能会自动熄屏</span>' : '',
           d.choked > 20 ? '<span class="chip bad">网络太慢</span>' : '',
           ready ? '<span class="chip ok">正常</span>' : ''];
       const net = d.did === 'self' || !on ? '' : `往返 ${s.rtt ?? '—'} ms · 迟到 ${s.late ?? 0} · 补偿 ${s.conceals ?? 0} · `;
@@ -4288,6 +4288,7 @@ const node = {
     this.link.addEventListener('bin', (e) => this.onBin(e.detail));
     setInterval(() => this.heartbeat(), 1000);
     setInterval(() => this.render(), 500);
+    setInterval(() => { if (!this.awakeOk()) this.keepAwake(); }, 10000);
   },
   onStatus(s) {
     this.linkMsg = { connecting: '正在连接控制端…', 'no-host': '找不到这个房间（控制端的网页关了，或房间码不对），重试中…', 'signal-error': '连不上配对服务器，重试中…', lost: '连接断了，重新连接中…' }[s] || '';
@@ -4352,11 +4353,30 @@ const node = {
     const p = this.player, s = p.stats;
     this.link.send({ t: 'stats', s: {
       rtt: this.clock.rtt === null ? null : r1(this.clock.rtt), jitter: this.clock.jitter === null ? null : r1(this.clock.jitter), synced: this.clock.synced,
-      unlocked: p.running, hidden: document.visibilityState !== 'visible', got: s.got, late: s.late, resyncs: s.resyncs, conceals: s.conceals,
+      unlocked: p.running, hidden: document.visibilityState !== 'visible', awake: this.awakeOk(), got: s.got, late: s.late, resyncs: s.resyncs, conceals: s.conceals,
       err: s.err === null ? null : r2(s.err), out: Math.round((p.ctx.outputLatency || p.ctx.baseLatency || 0) * 1000),
     } });
   },
-  async keepAwake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && !this.wake) { this.wake = await navigator.wakeLock.request('screen'); this.wake.addEventListener('release', () => (this.wake = null)); } } catch {} },
+  // 保持屏幕亮着：熄屏后浏览器会暂停网页的声音（这台就没声音了，亮回来还要重新对齐）。
+  // 1. 浏览器的“屏幕常亮”功能（新的手机、平板都有）；被系统收回就重新要
+  // 2. 后备：循环播放一段看不见、没声音的小影片（旧 iPad、部分平板不支持第 1 种时，系统看到在播影片就不会熄屏）
+  async keepAwake() {
+    if (document.visibilityState !== 'visible') return;
+    if ('wakeLock' in navigator && !this.wake) {
+      try { this.wake = await navigator.wakeLock.request('screen'); this.wake.addEventListener('release', () => { this.wake = null; }); } catch { this.wake = null; }
+    }
+    if (!this.wake) {
+      if (!this.nosleep) {
+        const v = (this.nosleep = document.createElement('video'));
+        v.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMpbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHLbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMAIPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAKMAAACjAAAAAYc3R0cwAAAAAAAAABAAAAAgAAQAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAAoMAAAAJAAAAFHN0Y28AAAAAAAAAAQAAA1kAAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAAClG1kYXQAAAJtBgX//2ncRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MSBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MSBtZT1oZXggc3VibWU9MiBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0wIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MCA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0wIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9MTAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAADmWIhAW///8PRQABT3+AAAAABUGaIBX1';
+        v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+        v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;left:0';
+        document.body.appendChild(v);
+      }
+      this.nosleep.play().catch(() => {});
+    }
+  },
+  awakeOk() { return !!this.wake || (this.nosleep && !this.nosleep.paused); },
   render() {
     const st = this.stage, w = this.welcomed, sy = this.clock.synced, un = this.player?.running, pl = st === 'play' && performance.now() - (this.lastRx || 0) < 3000;
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
@@ -4370,7 +4390,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
-    $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : '❌'}` : '';
+    $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };
 
