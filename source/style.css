@@ -71,6 +71,19 @@ input#nodeName { width: 100%; margin: 6px 0; }
 #calOut table { width: 100%; border-collapse: collapse; margin-top: 6px; } #calOut td { padding: 4px; border-top: 1px solid var(--line); vertical-align: top; }
 #calOut ul { margin: 4px 0 4px 18px; padding: 0; }
 .diag { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+/* 歌词 */
+.lymini { font-size: 14px; color: #d0c8ff; margin: 4px 0 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 21px; }
+.lyview { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; background: radial-gradient(900px 500px at 50% 0%, #2a1f55 0%, transparent 70%), #0b0912; }
+.lyhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 28px 8px; }
+.lytitle { font-size: 22px; font-weight: 800; }
+.lylines { position: relative; flex: 1; overflow: auto; padding: 40vh 8vw; text-align: center; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.lylines::-webkit-scrollbar { display: none; }
+.ly { font-size: clamp(20px, 3.2vw, 38px); font-weight: 700; line-height: 1.35; padding: 10px 0; color: rgba(255,255,255,.28); cursor: pointer; transition: color .3s, transform .3s; }
+.ly:hover { color: rgba(255,255,255,.5); }
+.ly.past { color: rgba(255,255,255,.4); }
+.ly.on { transform: scale(1.06); background: linear-gradient(90deg, #fff var(--p, 0%), rgba(255,255,255,.45) var(--p, 0%)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lystatus { font-size: 20px; color: var(--mut); }
+.lyfoot { display: flex; justify-content: center; gap: 10px; padding: 14px; flex-wrap: wrap; }
 /* 节点画面 */
 .step { padding: 10px 0; font-size: 17px; border-top: 1px solid var(--line); min-height: 64px; }
 #nodeInfo { min-height: 40px; }

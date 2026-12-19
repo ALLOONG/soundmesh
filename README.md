@@ -14,6 +14,7 @@
 - **对得齐**：每个采样点都排在同一个时间播放，设备之间误差通常在 1 毫秒以内。
 - **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
 - **摆位置**：在画布上把设备拖到实际位置，可选“房间”或“桌面”两种比例；没校准时会按距离自动补偿。
+- **滚动歌词**（电脑控制端）：装了扩展，在 YouTube Music 放歌就会自动显示。先从免费歌词库 LRCLIB 找带时间的同步歌词；找不到就读取 YouTube Music 自己的歌词、按每句长短估计时间（点一下正在唱的那句可以校正）。歌词会扣掉 SoundMesh 的延迟，跟你听到的声音对齐。
 
 ## 怎么用
 
@@ -26,7 +27,7 @@
 ### 小提示
 
 - 所有设备最好连同一个 Wi-Fi；播放时手机屏幕保持亮着、留在网页里。
-- 不想看到 Chrome 的「正在共享」提示条：安装 [`extension/`](extension) 里的 SoundMesh 扩展（[下载 zip](soundmesh-extension.zip)），在影片分页按扩展图标送声音。
+- 安装 [`extension/`](extension) 里的 SoundMesh 扩展（[下载 zip](soundmesh-extension.zip)，解压后在 `chrome://extensions` 开开发者模式、加载已解压的扩展程序）：在影片分页按扩展图标送声音就不会出现「正在共享」提示条，也才能显示 YouTube Music 的歌词。
 - 有问题时按控制端右下角的「📋 诊断资料」，把内容复制给开发者。
 
 ## 项目结构
@@ -34,8 +35,8 @@
 | 位置 | 内容 |
 |---|---|
 | `index.html` | 网站本体（由 `source/` 自动生成的单一文件） |
-| `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`app.js` 界面 |
-| `extension/` | Chrome 扩展（不出现共享提示条、视频画面延后） |
+| `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`lyrics.js` 歌词、`app.js` 界面 |
+| `extension/` | Chrome 扩展（送分页声音不出现提示条、读取 YouTube Music 正在放的歌和歌词、视频画面延后） |
 | `v1/`、`source/v1/` | 旧版（含歌词、乐团分声部等功能），保留备查 |
 | `android/` | 旧版的安卓 App（让手机当控制端），打开的是 `v1/` |
 
@@ -61,6 +62,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 - **Sample-accurate sync**: every sample is scheduled against a shared clock, so devices typically stay within 1 ms of each other.
 - **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
 - **Placement canvas**: drag devices to where they really are, in a "room" or "desk" scale. Until you calibrate, delays are estimated from distance.
+- **Scrolling lyrics** (on the host computer): with the extension installed, play a song in YouTube Music and the lyrics appear. Time-synced lyrics come from the free LRCLIB database; if none exist, YouTube Music's own lyrics are read and timed by line length (click the line being sung to correct it). Lyrics are shifted by SoundMesh's delay so they match what you hear.
 
 ## How to use
 
@@ -73,7 +75,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 ### Tips
 
 - Keep all devices on the same Wi-Fi, and keep phone screens on with the page open while playing.
-- To avoid Chrome's "sharing this tab" bar, install the SoundMesh extension from [`extension/`](extension) ([download zip](soundmesh-extension.zip)) and send audio from the video tab with the extension button.
+- Install the SoundMesh extension from [`extension/`](extension) ([download zip](soundmesh-extension.zip); unzip, enable Developer mode in `chrome://extensions`, then "Load unpacked"). Sending audio with the extension button avoids Chrome's "sharing this tab" bar, and the extension is required for YouTube Music lyrics.
 - If something goes wrong, click "📋 诊断资料" (diagnostics) at the bottom right of the host page and share the text.
 
 ## Repository layout
@@ -81,8 +83,8 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 | Path | Contents |
 |---|---|
 | `index.html` | The app (a single file generated from `source/`) |
-| `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `app.js` UI |
-| `extension/` | Chrome extension (no sharing bar, delayed video picture) |
+| `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `lyrics.js` lyrics, `app.js` UI |
+| `extension/` | Chrome extension (no sharing bar, reads YouTube Music's current song and lyrics, delayed video picture) |
 | `v1/`, `source/v1/` | The previous version (lyrics, band mode and more), kept for reference |
 | `android/` | Android app for the previous version (phone as host); it opens `v1/` |
 

@@ -32,6 +32,7 @@
     <div class="brand">SoundMesh <span class="ver">2</span></div>
     <div class="roomchip"><span class="muted small">房间</span> <b id="roomCode"></b></div>
     <div id="hConn" class="small grow">连接中…</div>
+    <button id="lyricBtn" class="ghost small">🎤 歌词</button>
     <button id="qrBtn" class="primary small">📱 扫码加入</button>
     <button id="copyLink" class="ghost small">🔗 复制加入链接</button>
   </header>
@@ -50,6 +51,7 @@
         <div class="srcbox">
           <div id="srcState" class="srcstate">⚪ 还没有声音来源</div>
           <div class="meter"><div id="level"></div></div>
+          <div id="lyricMini" class="lymini" title="点一下打开全屏歌词"></div>
           <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
           <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
           <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
@@ -99,6 +101,11 @@
 </section>
 
 <div id="qrBig" class="overlay" hidden><div class="qrcard"><div id="qrBigImg"></div><div class="code" id="qrBigCode"></div><div class="muted">用手机、平板扫这个二维码加入（点任何地方关闭）</div></div></div>
+<div id="lyricView" class="lyview" hidden>
+  <div class="lyhead"><div><div id="lyTitle" class="lytitle"></div><div id="lyArtist" class="muted"></div></div><div id="lyMode" class="chip"></div></div>
+  <div id="lyLines" class="lylines"></div>
+  <div class="lyfoot"><button id="lyEarlier" class="ghost">⏪ 歌词早一点</button><button id="lyLater" class="ghost">歌词晚一点 ⏩</button><button id="lyReload" class="ghost">🔄 重新找歌词</button><button id="lyClose">✕ 关闭</button></div>
+</div>
 <div id="toast" hidden></div>
 <script>/*VENDOR*/</script>
 <script>/*TRYSTERO*/</script>

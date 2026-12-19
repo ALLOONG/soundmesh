@@ -2,7 +2,7 @@ import re, pathlib
 src = pathlib.Path(__file__).parent
 VEN = pathlib.Path(__file__).parent / 'vendor'
 js = []
-for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'app.js']:
+for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'lyrics.js', 'app.js']:
     t = (src / f).read_text()
     t = re.sub(r'^import .*?;\s*$', '', t, flags=re.M)
     t = re.sub(r'^export ', '', t, flags=re.M)

@@ -4,6 +4,7 @@ import { Clock } from './clock.js';
 import { Player } from './player.js';
 import { Capture } from './capture.js';
 import { MicRecorder, makeCode, findCodes, toRate, median } from './calib.js';
+import { lyrics } from './lyrics.js';
 
 const VER = 2;
 const $ = (s) => document.querySelector(s);
@@ -76,6 +77,7 @@ const host = {
     setInterval(() => this.tick(), 1000);
     this.canvas.init(this);
     this.bindUI();
+    lyrics.init(this);
     this.render();
     window.smHost = this;
   },
