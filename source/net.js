@@ -8,9 +8,30 @@
 // 4. 配对服务器只负责介绍；连上之后它断线重连都不理，绝不因此拆掉正在用的连线。
 const PREFIX = 'sm2-';
 
-function peerOptions() {
+// 中继（TURN）：两台设备“直接”连不好时，改成都连到网络上的中继服务器，由它转送。
+// 典型情况：手机本身开热点给电脑上网——安卓的浏览器不会用“热点那张网卡”直接连，
+// 绕出去又绕回来的路一开始通、几秒后就断（平板、电脑都连在热点上反而没问题）。
+// 中继用的是 Open Relay（免费）的“共享密钥”登录：用户名＝到期时间，密码＝用密钥算出来的签名
+const TURN_HOST = 'staticauth.openrelay.metered.ca', TURN_SECRET = 'openrelayprojectsecret';
+let turnCache = null;
+async function turnServers() {
+  if (turnCache && turnCache.exp - Date.now() / 1000 > 3600) return turnCache.list;
+  try {
+    const exp = Math.floor(Date.now() / 1000) + 24 * 3600, username = `${exp}:soundmesh`;
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(TURN_SECRET), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username)));
+    const credential = btoa(String.fromCharCode(...sig));
+    const list = [{ urls: [`turn:${TURN_HOST}:80`, `turn:${TURN_HOST}:443`, `turn:${TURN_HOST}:443?transport=tcp`, `turns:${TURN_HOST}:443?transport=tcp`], username, credential }];
+    turnCache = { exp, list };
+    return list;
+  } catch { return []; }
+}
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+function peerOptions(turn = [], relayOnly = false) {
   const q = new URLSearchParams(location.search).get('peer'); // 测试用：自架 PeerJS 服务器
-  const base = { debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
+  const t = new URLSearchParams(location.search).get('turn'); // 测试用：自架中继 host:port:user:pass
+  if (t) { const [h, p, u, c] = t.split(':'); turn = [{ urls: `turn:${h}:${p}`, username: u, credential: c }]; }
+  const base = { debug: 1, config: { iceServers: [...STUN, ...turn], ...(relayOnly ? { iceTransportPolicy: 'relay' } : {}) } };
   if (!q) return base;
   const [host, port] = q.split(':');
   return { ...base, host, port: Number(port) || 9000, path: '/', secure: location.protocol === 'https:' && host !== 'localhost' };
@@ -65,8 +86,9 @@ function parseCtl(d) {
 
 class PeerHost extends Emitter {
   constructor(code) { super(); this.code = code; this.clients = new Map(); this.start(); }
-  start() {
-    const peer = (this.peer = new window.Peer(PREFIX + this.code.toLowerCase(), peerOptions()));
+  async start() {
+    const turn = await turnServers(); // 控制端也准备好中继，手机改走中继时两边才接得上
+    const peer = (this.peer = new window.Peer(PREFIX + this.code.toLowerCase(), peerOptions(turn)));
     peer.on('open', () => this.emit('status', 'open'));
     peer.on('disconnected', () => { this.emit('status', 'signal-lost'); setTimeout(() => { if (!peer.destroyed) try { peer.reconnect(); } catch {} }, 1500); });
     peer.on('error', (e) => {
@@ -140,10 +162,11 @@ export class Host extends Emitter {
 
 // ================= 播放节点 =================
 class PeerNode extends Emitter {
-  constructor(code) { super(); this.code = code; this.via = '主通道'; this.open = false; this.start(); }
-  start() {
+  constructor(code, relay) { super(); this.code = code; this.relay = relay; this.via = relay ? '中继' : '主通道'; this.open = false; this.start(); }
+  async start() {
+    const turn = await turnServers();
     if (this.closed) return;
-    const peer = (this.peer = new window.Peer(peerOptions()));
+    const peer = (this.peer = new window.Peer(peerOptions(turn, this.relay)));
     // 配对服务器只负责“介绍”。手机常常跟它断线又重连：连线已经开着的时候一律不理
     peer.on('open', () => { if (!this.conn && !this.open) this.connect(); });
     peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed && !this.closed) try { peer.reconnect(); } catch {} }, 1500));
@@ -196,16 +219,19 @@ class TrysteroNode extends Emitter {
 export class Node extends Emitter {
   constructor(code) { super(); this.code = code; this.cur = null; this.cands = []; this.restart(); }
   get via() { return this.cur?.via || ''; }
+  get pc() { return this.cur?.conn?.peerConnection || null; }
   get open() { return !!this.cur?.open; }
   stop() { this.stopped = true; clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost); for (const c of this.cands) try { c.close(); } catch {} this.cands = []; this.cur = null; }
-  restart() {
+  // relay＝true：这一次只走中继（直接连已经失败过）
+  restart(relay = this.relay) {
     if (this.stopped) return;
+    this.relay = relay;
     clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost);
     for (const c of this.cands) try { c.close(); } catch {}
     this.cands = []; this.cur = null;
     this.emit('status', 'connecting');
-    this.add(new PeerNode(this.code));
-    if (window.Trystero) this.t2 = setTimeout(() => { if (!this.cur) this.add(new TrysteroNode(this.code)); }, 2000);
+    this.add(new PeerNode(this.code, this.relay));
+    if (window.Trystero && !this.relay) this.t2 = setTimeout(() => { if (!this.cur) this.add(new TrysteroNode(this.code)); }, 2000);
     this.tAll = setTimeout(() => { if (!this.cur) this.restart(); }, 40000);
   }
   add(link) {

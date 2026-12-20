@@ -2528,7 +2528,7 @@ ${nt}`;Ze.test(B)&&(We(j),j=setTimeout(Ce,Ru),Xe(j))},Oe=()=>{h.iceGatheringStat
   (*! noble-secp256k1 - MIT License (c) 2019 Paul Miller (paulmillr.com) *)
 */
 </script>
-<script type="module">const BUILD = '12-20 08:40';
+<script type="module">const BUILD = '12-20 08:57';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -3375,9 +3375,30 @@ function resample(x, from, to) {
 // 4. 配对服务器只负责介绍；连上之后它断线重连都不理，绝不因此拆掉正在用的连线。
 const PREFIX = 'sm2-';
 
-function peerOptions() {
+// 中继（TURN）：两台设备“直接”连不好时，改成都连到网络上的中继服务器，由它转送。
+// 典型情况：手机本身开热点给电脑上网——安卓的浏览器不会用“热点那张网卡”直接连，
+// 绕出去又绕回来的路一开始通、几秒后就断（平板、电脑都连在热点上反而没问题）。
+// 中继用的是 Open Relay（免费）的“共享密钥”登录：用户名＝到期时间，密码＝用密钥算出来的签名
+const TURN_HOST = 'staticauth.openrelay.metered.ca', TURN_SECRET = 'openrelayprojectsecret';
+let turnCache = null;
+async function turnServers() {
+  if (turnCache && turnCache.exp - Date.now() / 1000 > 3600) return turnCache.list;
+  try {
+    const exp = Math.floor(Date.now() / 1000) + 24 * 3600, username = `${exp}:soundmesh`;
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(TURN_SECRET), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username)));
+    const credential = btoa(String.fromCharCode(...sig));
+    const list = [{ urls: [`turn:${TURN_HOST}:80`, `turn:${TURN_HOST}:443`, `turn:${TURN_HOST}:443?transport=tcp`, `turns:${TURN_HOST}:443?transport=tcp`], username, credential }];
+    turnCache = { exp, list };
+    return list;
+  } catch { return []; }
+}
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+function peerOptions(turn = [], relayOnly = false) {
   const q = new URLSearchParams(location.search).get('peer'); // 测试用：自架 PeerJS 服务器
-  const base = { debug: 1, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
+  const t = new URLSearchParams(location.search).get('turn'); // 测试用：自架中继 host:port:user:pass
+  if (t) { const [h, p, u, c] = t.split(':'); turn = [{ urls: `turn:${h}:${p}`, username: u, credential: c }]; }
+  const base = { debug: 1, config: { iceServers: [...STUN, ...turn], ...(relayOnly ? { iceTransportPolicy: 'relay' } : {}) } };
   if (!q) return base;
   const [host, port] = q.split(':');
   return { ...base, host, port: Number(port) || 9000, path: '/', secure: location.protocol === 'https:' && host !== 'localhost' };
@@ -3432,8 +3453,9 @@ function parseCtl(d) {
 
 class PeerHost extends Emitter {
   constructor(code) { super(); this.code = code; this.clients = new Map(); this.start(); }
-  start() {
-    const peer = (this.peer = new window.Peer(PREFIX + this.code.toLowerCase(), peerOptions()));
+  async start() {
+    const turn = await turnServers(); // 控制端也准备好中继，手机改走中继时两边才接得上
+    const peer = (this.peer = new window.Peer(PREFIX + this.code.toLowerCase(), peerOptions(turn)));
     peer.on('open', () => this.emit('status', 'open'));
     peer.on('disconnected', () => { this.emit('status', 'signal-lost'); setTimeout(() => { if (!peer.destroyed) try { peer.reconnect(); } catch {} }, 1500); });
     peer.on('error', (e) => {
@@ -3507,10 +3529,11 @@ class Host extends Emitter {
 
 // ================= 播放节点 =================
 class PeerNode extends Emitter {
-  constructor(code) { super(); this.code = code; this.via = '主通道'; this.open = false; this.start(); }
-  start() {
+  constructor(code, relay) { super(); this.code = code; this.relay = relay; this.via = relay ? '中继' : '主通道'; this.open = false; this.start(); }
+  async start() {
+    const turn = await turnServers();
     if (this.closed) return;
-    const peer = (this.peer = new window.Peer(peerOptions()));
+    const peer = (this.peer = new window.Peer(peerOptions(turn, this.relay)));
     // 配对服务器只负责“介绍”。手机常常跟它断线又重连：连线已经开着的时候一律不理
     peer.on('open', () => { if (!this.conn && !this.open) this.connect(); });
     peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed && !this.closed) try { peer.reconnect(); } catch {} }, 1500));
@@ -3563,16 +3586,19 @@ class TrysteroNode extends Emitter {
 class Node extends Emitter {
   constructor(code) { super(); this.code = code; this.cur = null; this.cands = []; this.restart(); }
   get via() { return this.cur?.via || ''; }
+  get pc() { return this.cur?.conn?.peerConnection || null; }
   get open() { return !!this.cur?.open; }
   stop() { this.stopped = true; clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost); for (const c of this.cands) try { c.close(); } catch {} this.cands = []; this.cur = null; }
-  restart() {
+  // relay＝true：这一次只走中继（直接连已经失败过）
+  restart(relay = this.relay) {
     if (this.stopped) return;
+    this.relay = relay;
     clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost);
     for (const c of this.cands) try { c.close(); } catch {}
     this.cands = []; this.cur = null;
     this.emit('status', 'connecting');
-    this.add(new PeerNode(this.code));
-    if (window.Trystero) this.t2 = setTimeout(() => { if (!this.cur) this.add(new TrysteroNode(this.code)); }, 2000);
+    this.add(new PeerNode(this.code, this.relay));
+    if (window.Trystero && !this.relay) this.t2 = setTimeout(() => { if (!this.cur) this.add(new TrysteroNode(this.code)); }, 2000);
     this.tAll = setTimeout(() => { if (!this.cur) this.restart(); }, 40000);
   }
   add(link) {
@@ -4346,7 +4372,29 @@ const node = {
     this.log(s);
     this.render();
   },
-  restart(why) { this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now(); this.link.restart(); },
+  restart(why) {
+    // 失败一次之后改走中继；中继连两次都不行，再试一次直接连（轮流）
+    this.fails = (this.fails || 0) + 1;
+    const relay = this.fails % 3 !== 0;
+    this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now();
+    if (relay) this.log('改走中继');
+    this.link.restart(relay);
+  },
+  // 实际用的是哪一条路（出问题时看得出来：本机直连 / 经过外网绕回来 / 中继）
+  async route() {
+    try {
+      const pc = this.link.pc; if (!pc) return '';
+      const st = await pc.getStats(); let pair = null; const all = new Map();
+      st.forEach((r) => { all.set(r.id, r); });
+      st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = all.get(r.selectedCandidatePairId); });
+      if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+      if (!pair) return '';
+      const L = all.get(pair.localCandidateId) || {}, R = all.get(pair.remoteCandidateId) || {};
+      const fam = (c) => (String(c.address || c.ip || '').includes(':') ? 'v6' : 'v4');
+      const name = { host: '本机', srflx: '外网', prflx: '外网', relay: '中继' };
+      return `路径 ${name[L.candidateType] || L.candidateType}${fam(L)}${L.networkType ? '/' + L.networkType : ''}→${name[R.candidateType] || R.candidateType}${fam(R)} ${L.protocol || ''}`;
+    } catch { return ''; }
+  },
   // 每 0.1 秒检查一次。整个连线只有三种状态，规则很单纯：
   // 1. 还没打开：30 秒都打不开就整个重来
   // 2. 打开了、还没被确认：每 0.4 秒打一次招呼（重复送没关系），7 秒都没回应就整个重来
@@ -4370,7 +4418,7 @@ const node = {
   log(ev) {
     const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住', timeout: '太久连不上', who: '控制端要求重新打招呼', replaced: '被另一个分页取代' }[ev] || ev;
     (this.events ||= []).push(`${new Date().toLocaleTimeString()} ${txt}${this.link?.via ? '（' + this.link.via + '）' : ''} · 对时 ${this.rxPong}/${this.tx}`);
-    if (this.events.length > 8) this.events.shift();
+    if (this.events.length > 12) this.events.shift();
   },
   onMsg(m) {
     this.lastRx = performance.now();
@@ -4379,8 +4427,9 @@ const node = {
       this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.lastPingTx = 0;
       if (Number.isFinite(m.c)) this.clock.add(m.c, m.s); // 招呼的回应本身就是一次对时
       this.log('welcome');
+      setTimeout(async () => { const r = await this.route(); if (r) { this.routeTxt = r; this.log(r); } }, 600);
     }
-    else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.log('对好时间'); } }
+    else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.fails = 0; this.log('对好时间'); } }
     else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
     else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
@@ -4449,7 +4498,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
-    $('#nodeVer').textContent = `版本 ${BUILD} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
+    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };

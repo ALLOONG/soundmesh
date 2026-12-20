@@ -571,7 +571,29 @@ const node = {
     this.log(s);
     this.render();
   },
-  restart(why) { this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now(); this.link.restart(); },
+  restart(why) {
+    // 失败一次之后改走中继；中继连两次都不行，再试一次直接连（轮流）
+    this.fails = (this.fails || 0) + 1;
+    const relay = this.fails % 3 !== 0;
+    this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now();
+    if (relay) this.log('改走中继');
+    this.link.restart(relay);
+  },
+  // 实际用的是哪一条路（出问题时看得出来：本机直连 / 经过外网绕回来 / 中继）
+  async route() {
+    try {
+      const pc = this.link.pc; if (!pc) return '';
+      const st = await pc.getStats(); let pair = null; const all = new Map();
+      st.forEach((r) => { all.set(r.id, r); });
+      st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = all.get(r.selectedCandidatePairId); });
+      if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+      if (!pair) return '';
+      const L = all.get(pair.localCandidateId) || {}, R = all.get(pair.remoteCandidateId) || {};
+      const fam = (c) => (String(c.address || c.ip || '').includes(':') ? 'v6' : 'v4');
+      const name = { host: '本机', srflx: '外网', prflx: '外网', relay: '中继' };
+      return `路径 ${name[L.candidateType] || L.candidateType}${fam(L)}${L.networkType ? '/' + L.networkType : ''}→${name[R.candidateType] || R.candidateType}${fam(R)} ${L.protocol || ''}`;
+    } catch { return ''; }
+  },
   // 每 0.1 秒检查一次。整个连线只有三种状态，规则很单纯：
   // 1. 还没打开：30 秒都打不开就整个重来
   // 2. 打开了、还没被确认：每 0.4 秒打一次招呼（重复送没关系），7 秒都没回应就整个重来
@@ -595,7 +617,7 @@ const node = {
   log(ev) {
     const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住', timeout: '太久连不上', who: '控制端要求重新打招呼', replaced: '被另一个分页取代' }[ev] || ev;
     (this.events ||= []).push(`${new Date().toLocaleTimeString()} ${txt}${this.link?.via ? '（' + this.link.via + '）' : ''} · 对时 ${this.rxPong}/${this.tx}`);
-    if (this.events.length > 8) this.events.shift();
+    if (this.events.length > 12) this.events.shift();
   },
   onMsg(m) {
     this.lastRx = performance.now();
@@ -604,8 +626,9 @@ const node = {
       this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.lastPingTx = 0;
       if (Number.isFinite(m.c)) this.clock.add(m.c, m.s); // 招呼的回应本身就是一次对时
       this.log('welcome');
+      setTimeout(async () => { const r = await this.route(); if (r) { this.routeTxt = r; this.log(r); } }, 600);
     }
-    else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.log('对好时间'); } }
+    else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.fails = 0; this.log('对好时间'); } }
     else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
     else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
@@ -674,7 +697,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
-    $('#nodeVer').textContent = `版本 ${BUILD} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
+    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };
