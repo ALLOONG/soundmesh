@@ -2528,7 +2528,7 @@ ${nt}`;Ze.test(B)&&(We(j),j=setTimeout(Ce,Ru),Xe(j))},Oe=()=>{h.iceGatheringStat
   (*! noble-secp256k1 - MIT License (c) 2019 Paul Miller (paulmillr.com) *)
 */
 </script>
-<script type="module">const BUILD = '12-20 08:57';
+<script type="module">const BUILD = '12-20 09:04';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -3392,6 +3392,23 @@ async function turnServers() {
     turnCache = { exp, list };
     return list;
   } catch { return []; }
+}
+// 检查中继服务器能不能用：只准用中继、看 6 秒内能不能拿到中继地址
+async function turnCheck() {
+  try {
+    const t = new URLSearchParams(location.search).get('turn');
+    let servers = await turnServers();
+    if (t) { const [h, p, u, c] = t.split(':'); servers = [{ urls: `turn:${h}:${p}`, username: u, credential: c }]; }
+    if (!servers.length) return false;
+    const pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay' });
+    pc.createDataChannel('check');
+    const ok = new Promise((res) => {
+      pc.onicecandidate = (e) => { if (e.candidate && / relay /.test(e.candidate.candidate)) res(true); if (!e.candidate) res(false); };
+      setTimeout(() => res(false), 6000);
+    });
+    await pc.setLocalDescription(await pc.createOffer());
+    const r = await ok; pc.close(); return r;
+  } catch { return false; }
 }
 const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
 function peerOptions(turn = [], relayOnly = false) {
@@ -4377,7 +4394,7 @@ const node = {
     this.fails = (this.fails || 0) + 1;
     const relay = this.fails % 3 !== 0;
     this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now();
-    if (relay) this.log('改走中继');
+    if (relay) { this.log('改走中继'); if (this.turnOk === undefined) { this.turnOk = null; turnCheck().then((ok) => { this.turnOk = ok; this.log(ok ? '中继服务器可用' : '中继服务器连不上'); }); } }
     this.link.restart(relay);
   },
   // 实际用的是哪一条路（出问题时看得出来：本机直连 / 经过外网绕回来 / 中继）
@@ -4498,7 +4515,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
-    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
+    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''}${this.turnOk === true ? ' · 中继✅' : this.turnOk === false ? ' · 中继❌' : ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };

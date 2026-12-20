@@ -1,5 +1,5 @@
 // SoundMesh 2：把电脑的声音同步送到手机、平板、电脑一起播放。只做三件事：连得稳、声音好、对得齐。
-import { Host, Node, packBin } from './net.js';
+import { Host, Node, packBin, turnCheck } from './net.js';
 import { Clock } from './clock.js';
 import { Player } from './player.js';
 import { Capture } from './capture.js';
@@ -576,7 +576,7 @@ const node = {
     this.fails = (this.fails || 0) + 1;
     const relay = this.fails % 3 !== 0;
     this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now();
-    if (relay) this.log('改走中继');
+    if (relay) { this.log('改走中继'); if (this.turnOk === undefined) { this.turnOk = null; turnCheck().then((ok) => { this.turnOk = ok; this.log(ok ? '中继服务器可用' : '中继服务器连不上'); }); } }
     this.link.restart(relay);
   },
   // 实际用的是哪一条路（出问题时看得出来：本机直连 / 经过外网绕回来 / 中继）
@@ -697,7 +697,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
-    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
+    $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''}${this.turnOk === true ? ' · 中继✅' : this.turnOk === false ? ' · 中继❌' : ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };

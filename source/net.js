@@ -26,6 +26,23 @@ async function turnServers() {
     return list;
   } catch { return []; }
 }
+// 检查中继服务器能不能用：只准用中继、看 6 秒内能不能拿到中继地址
+export async function turnCheck() {
+  try {
+    const t = new URLSearchParams(location.search).get('turn');
+    let servers = await turnServers();
+    if (t) { const [h, p, u, c] = t.split(':'); servers = [{ urls: `turn:${h}:${p}`, username: u, credential: c }]; }
+    if (!servers.length) return false;
+    const pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay' });
+    pc.createDataChannel('check');
+    const ok = new Promise((res) => {
+      pc.onicecandidate = (e) => { if (e.candidate && / relay /.test(e.candidate.candidate)) res(true); if (!e.candidate) res(false); };
+      setTimeout(() => res(false), 6000);
+    });
+    await pc.setLocalDescription(await pc.createOffer());
+    const r = await ok; pc.close(); return r;
+  } catch { return false; }
+}
 const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
 function peerOptions(turn = [], relayOnly = false) {
   const q = new URLSearchParams(location.search).get('peer'); // 测试用：自架 PeerJS 服务器
