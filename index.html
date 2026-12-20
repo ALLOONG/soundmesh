@@ -110,6 +110,9 @@ input#nodeName { width: 100%; margin: 6px 0; }
   .srcgrid { grid-template-columns: 1fr; }
   .invite { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
 }
+
+.awake{display:block;margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.05);font-size:15px;cursor:pointer}
+.awake input{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
 </style>
 </head>
 <body>
@@ -199,6 +202,7 @@ input#nodeName { width: 100%; margin: 6px 0; }
     <div id="steps" class="card"></div>
     <button id="tapToFix" class="primary big" hidden>👆 点这里开启声音</button>
     <div id="nodeInfo" class="muted small"></div>
+    <label class="awake"><input type="checkbox" id="awakeChk" checked /> <b>保持屏幕常亮</b>（播放时不让手机、平板自动熄屏）<div id="awakeState" class="muted small"></div></label>
     <div id="nodeVer" class="small muted" style="margin-top:8px"></div>
     <details open class="small muted" style="margin-top:6px"><summary>连线纪录（出问题时截图给我）</summary><pre id="nodeLog"></pre></details>
   </div>
@@ -2528,7 +2532,7 @@ ${nt}`;Ze.test(B)&&(We(j),j=setTimeout(Ce,Ru),Xe(j))},Oe=()=>{h.iceGatheringStat
   (*! noble-secp256k1 - MIT License (c) 2019 Paul Miller (paulmillr.com) *)
 */
 </script>
-<script type="module">const BUILD = '12-20 09:10';
+<script type="module">const BUILD = '12-20 09:22';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -4370,6 +4374,8 @@ const node = {
     try { await this.player.unlock(); } catch {}
     $('#joinBox').hidden = true; $('#nodeMain').hidden = false; $('#nodeTitle').textContent = this.name;
     window.smNode = this;
+    $('#awakeChk').checked = store.get('sm2-awake', true) !== false;
+    $('#awakeChk').onchange = (e) => { store.set('sm2-awake', e.target.checked); this.keepAwake().then(() => this.render()); };
     this.keepAwake();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { this.keepAwake(); this.player.ctx.resume().catch(() => {}); } this.sendStats(); });
     document.addEventListener('pointerdown', () => { this.player.unlock().catch(() => {}); this.keepAwake(); });
@@ -4487,23 +4493,33 @@ const node = {
   // 保持屏幕亮着：熄屏后浏览器会暂停网页的声音（这台就没声音了，亮回来还要重新对齐）。
   // 1. 浏览器的“屏幕常亮”功能（新的手机、平板都有）；被系统收回就重新要
   // 2. 后备：循环播放一段看不见、没声音的小影片（旧 iPad、部分平板不支持第 1 种时，系统看到在播影片就不会熄屏）
+  // 画面上有一个“保持屏幕常亮”的勾选（预设打勾）。打勾时两种方法“同时”用（有些平板只认其中一种）
   async keepAwake() {
+    if (store.get('sm2-awake', true) === false) { try { await this.wake?.release(); } catch {} this.wake = null; this.nosleep?.pause(); return; }
     if (document.visibilityState !== 'visible') return;
     if ('wakeLock' in navigator && !this.wake) {
-      try { this.wake = await navigator.wakeLock.request('screen'); this.wake.addEventListener('release', () => { this.wake = null; }); } catch { this.wake = null; }
-    }
-    if (!this.wake) {
+      try { this.wake = await navigator.wakeLock.request('screen'); this.wakeErr = ''; this.wake.addEventListener('release', () => { this.wake = null; }); }
+      catch (e) { this.wake = null; this.wakeErr = e?.name === 'NotAllowedError' ? '系统不允许（可能开了省电模式）' : e?.name || '失败'; }
+    } else if (!('wakeLock' in navigator)) this.wakeErr = '这个浏览器不支持';
+    {
       if (!this.nosleep) {
         const v = (this.nosleep = document.createElement('video'));
         v.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMpbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHLbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMAIPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAKMAAACjAAAAAYc3R0cwAAAAAAAAABAAAAAgAAQAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAAoMAAAAJAAAAFHN0Y28AAAAAAAAAAQAAA1kAAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAAClG1kYXQAAAJtBgX//2ncRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MSBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MSBtZT1oZXggc3VibWU9MiBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0wIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MCA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0wIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9MTAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAADmWIhAW///8PRQABT3+AAAAABUGaIBX1';
         v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
-        v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;left:0';
+        v.style.cssText = 'position:fixed;width:4px;height:4px;opacity:0.02;pointer-events:none;bottom:0;left:0';
         document.body.appendChild(v);
       }
       this.nosleep.play().catch(() => {});
     }
   },
   awakeOk() { return !!this.wake || (this.nosleep && !this.nosleep.paused); },
+  awakeTxt() {
+    if (store.get('sm2-awake', true) === false) return '没开（屏幕可能会自动熄掉）';
+    const v = this.nosleep && !this.nosleep.paused;
+    if (this.wake) return v ? '✅ 已开启（两种方法都在用）' : '✅ 已开启';
+    if (v) return `✅ 已开启（后备方式；系统常亮：${this.wakeErr || '没拿到'}）`;
+    return `❌ 没成功（${this.wakeErr || '未知'}）：点一下画面再试，或在设定里把自动熄屏时间调长`;
+  },
   render() {
     const st = this.stage, w = this.welcomed, sy = this.clock.synced, un = this.player?.running, pl = st === 'play' && performance.now() - (this.lastRx || 0) < 3000;
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
@@ -4519,7 +4535,8 @@ const node = {
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
     $('#nodeVer').textContent = `版本 ${BUILD} · ${this.routeTxt || ''}${this.turnOk === true ? ' · 中继✅' : this.turnOk === false ? ' · 中继❌' : ''} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
-    $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
+    $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms ` : '';
+    $('#awakeState').textContent = this.awakeTxt();
   },
 };
 

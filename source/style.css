@@ -101,3 +101,6 @@ input#nodeName { width: 100%; margin: 6px 0; }
   .srcgrid { grid-template-columns: 1fr; }
   .invite { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
 }
+
+.awake{display:block;margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.05);font-size:15px;cursor:pointer}
+.awake input{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
