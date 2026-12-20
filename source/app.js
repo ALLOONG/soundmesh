@@ -115,6 +115,7 @@ const host = {
       c.did = d.did; c.sid = m.sid; d.sid = m.sid; d.build = m.build; d.lastPing = hostNow(); d.via = c.via;
       this.link.send(c, { t: 'welcome', ver: VER, c: m.c, s: hostNow() });
       this.sendPlan(d);
+      if (this.lyNow) this.link.send(c, { t: 'lyric', ...this.lyNow });
       if (old !== c) this.render();
       return;
     }
@@ -150,6 +151,8 @@ const host = {
     return ((far - dist(d)) / 343) * 1000; // 近的等远的：声音同时到你耳朵
   },
   planOf(d) { return { D: r2(d.trim + this.distDelay(d)), vol: d.vol, ld: this.ld }; },
+  // 歌词/歌名送给所有设备（平板、手机的播放画面会显示）
+  shareLyric(o) { this.lyNow = o; for (const d of this.devs.values()) if (d.client) this.link.send(d.client, { t: 'lyric', ...o }); },
   sendPlan(d) {
     const p = this.planOf(d);
     if (d.did === 'self') this.selfPlayer.setPlan(p);
@@ -552,6 +555,7 @@ const node = {
     try { await this.player.unlock(); } catch {}
     $('#joinBox').hidden = true; $('#nodeMain').hidden = false; $('#nodeTitle').textContent = this.name;
     window.smNode = this;
+    this.visual();
     $('#awakeChk').checked = store.get('sm2-awake', true) !== false;
     $('#awakeChk').onchange = (e) => { store.set('sm2-awake', e.target.checked); this.keepAwake().then(() => this.render()); };
     this.keepAwake();
@@ -637,6 +641,7 @@ const node = {
     else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
     else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
+    else if (m.t === 'lyric') this.lyric = m;
     else if (m.t === 'beep') { this.player.unlock().catch(() => {}); beep(this.player.ctx); }
     else if (m.t === 'wake') { this.player.ctx.resume().catch(() => {}); this.keepAwake(); this.sendStats(); setTimeout(() => this.sendStats(), 600); }
     else if (m.t === 'micPrep') (async () => {
@@ -688,12 +693,47 @@ const node = {
         document.body.appendChild(v);
       }
       this.nosleep.play().catch(() => {});
+      this.visVideo?.play().catch(() => {});
     }
+  },
+  // 播放画面：会动的声音波形＋歌名＋歌词，画在 canvas 上，再变成一段“正在播放的影片”显示出来。
+  // 平板、手机看到画面上一直在播影片，就比较不会自动熄屏；全屏时更有效。
+  visual() {
+    const cv = document.createElement('canvas'); cv.width = 960; cv.height = 540;
+    const g = cv.getContext('2d'), vid = $('#visVideo');
+    try { this.an = this.player.ctx.createAnalyser(); this.an.fftSize = 256; this.an.smoothingTimeConstant = 0.8; this.player.out.connect(this.an); } catch {}
+    const bins = new Uint8Array(128);
+    const wrap = (txt, max) => { const out = []; let cur = ''; for (const ch of String(txt)) { if (g.measureText(cur + ch).width > max && cur) { out.push(cur); cur = ''; } cur += ch; } if (cur) out.push(cur); return out.slice(0, 2); };
+    const draw = (t) => {
+      const W = cv.width, H = cv.height, h = (t / 80) % 360;
+      const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, `hsl(${h},55%,16%)`); bg.addColorStop(1, `hsl(${(h + 60) % 360},55%,10%)`);
+      g.fillStyle = bg; g.fillRect(0, 0, W, H);
+      if (this.an) this.an.getByteFrequencyData(bins);
+      const n = 48, bw = W / n;
+      for (let k = 0; k < n; k++) {
+        const v = (bins[Math.floor(k * 1.6) + 1] || 0) / 255, bh = Math.max(4, v * H * 0.45);
+        g.fillStyle = `hsla(${(h + k * 4) % 360},80%,65%,0.55)`; g.fillRect(k * bw + 2, H - bh, bw - 4, bh);
+      }
+      const ly = this.lyric || {};
+      g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '28px system-ui, sans-serif';
+      g.fillText(ly.title ? `${ly.title}${ly.artist ? ' · ' + ly.artist : ''}` : this.name || 'SoundMesh', W / 2, 60);
+      g.fillStyle = '#fff'; g.font = 'bold 56px system-ui, sans-serif';
+      const main = ly.line || (ly.title ? '♪' : this.stage === 'play' ? '♪' : '等待播放…');
+      wrap(main, W - 80).forEach((s, k) => g.fillText(s, W / 2, H / 2 - 20 + k * 66));
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '34px system-ui, sans-serif';
+      if (ly.next) g.fillText(wrap(ly.next, W - 120)[0], W / 2, H / 2 + 120);
+      requestAnimationFrame(draw);
+    };
+    requestAnimationFrame(draw);
+    try { vid.srcObject = cv.captureStream(20); vid.muted = true; vid.play().catch(() => {}); } catch {}
+    this.visVideo = vid;
+    $('#visFull').onclick = () => { const el = $('#visWrap'); (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); vid.play().catch(() => {}); this.keepAwake(); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') vid.play().catch(() => {}); });
   },
   awakeOk() { return !!this.wake || (this.nosleep && !this.nosleep.paused); },
   awakeTxt() {
     if (store.get('sm2-awake', true) === false) return '没开（屏幕可能会自动熄掉）';
-    const v = this.nosleep && !this.nosleep.paused;
+    const v = (this.nosleep && !this.nosleep.paused) || (this.visVideo && !this.visVideo.paused);
     if (this.wake) return v ? '✅ 已开启（两种方法都在用）' : '✅ 已开启';
     if (v) return `✅ 已开启（后备方式；系统常亮：${this.wakeErr || '没拿到'}）`;
     return `❌ 没成功（${this.wakeErr || '未知'}）：点一下画面再试，或在设定里把自动熄屏时间调长`;

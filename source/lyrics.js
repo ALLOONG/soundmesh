@@ -156,9 +156,12 @@ export const lyrics = {
   },
   tick(force) {
     const $ = (s) => document.querySelector(s);
-    if (!this.lines.length) { $('#lyricMini').textContent = this.now ? (this.status || `♪ ${this.now.title}`) : '🎤 歌词：在 YouTube Music 放歌就会显示'; return; }
+    if (!this.lines.length) { const sig = `${this.now?.title}|none`; if (sig !== this.sentSig) { this.sentSig = sig; this.host.shareLyric?.({ title: this.now?.title || '', artist: this.now?.artist || '', line: '', next: '' }); } $('#lyricMini').textContent = this.now ? (this.status || `♪ ${this.now.title}`) : '🎤 歌词：在 YouTube Music 放歌就会显示'; return; }
     const p = this.pos(), i = this.index(p);
     const L = this.lines[i], next = this.lines[i + 1];
+    // 把“现在唱到哪一句”送给手机、平板（它们的播放画面也显示歌词）
+    const sig = `${this.now?.title}|${i}|${this.lines.length}`;
+    if (sig !== this.sentSig) { this.sentSig = sig; this.host.shareLyric?.({ title: this.now?.title || '', artist: this.now?.artist || '', line: L ? L.text || '♪' : '', next: next ? next.text || '' : '' }); }
     $('#lyricMini').textContent = L ? `🎤 ${L.text || '♪'}` : `♪ ${this.now?.title || ''}`;
     if ($('#lyricView').hidden) return;
     const box = $('#lyLines');

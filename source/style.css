@@ -104,3 +104,8 @@ input#nodeName { width: 100%; margin: 6px 0; }
 
 .awake{display:block;margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.05);font-size:15px;cursor:pointer}
 .awake input{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
+
+.viswrap{position:relative;border-radius:16px;overflow:hidden;margin:4px 0 14px;background:#000}
+.viswrap video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+.viswrap:fullscreen video{height:100%;aspect-ratio:auto}
+.visfull{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:6px 12px;font-size:14px}
