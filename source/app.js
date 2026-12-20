@@ -1,4 +1,4 @@
-// SoundMesh 2：把电脑的声音同步送到手机、平板、电脑一起播放。只做三件事：连得稳、声音好、对得齐。
+// SoundMesh 3：把电脑的声音同步送到手机、平板、电脑一起播放。只做三件事：连得稳、声音好、对得齐。
 import { Host, Node, packBin, turnCheck } from './net.js';
 import { Clock } from './clock.js';
 import { Player } from './player.js';
@@ -6,7 +6,7 @@ import { Capture } from './capture.js';
 import { MicRecorder, makeCode, findCodes, toRate, median } from './calib.js';
 import { lyrics } from './lyrics.js';
 
-const VER = 2;
+const VER = 3;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
@@ -100,6 +100,8 @@ const host = {
   onMsg(c, m) {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'hello') {
+      // 版本不一样（例如手机还开着旧的网页）：直接告诉它重新整理，不要用不对的规则硬连
+      if (m.ver !== VER) { this.link.send(c, { t: 'old', ver: VER }); return; }
       // 打招呼可以重复送（手机没收到回应就每 0.4 秒再送一次）；每次都回应，不会出错
       const d = this.addDev({ did: String(m.did).slice(0, 20), name: String(m.name || '').slice(0, 24), type: m.type });
       const old = d.client;
@@ -399,7 +401,7 @@ const host = {
       if (b.dataset.k === 'forget' && d.did !== 'self') { if (d.client) this.link.drop(d.client); this.devs.delete(d.did); this.render(); }
     });
     $('#diagBtn').onclick = () => {
-      const lines = [`SoundMesh 2 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
+      const lines = [`SoundMesh 3 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
       for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 位置=(${r2(d.x)},${r2(d.y)})`); }
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
@@ -629,6 +631,7 @@ const node = {
       setTimeout(async () => { const r = await this.route(); if (r) { this.routeTxt = r; this.log(r); } }, 600);
     }
     else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.fails = 0; this.log('对好时间'); } }
+    else if (m.t === 'old') { this.replaced = true; this.oldVer = true; this.log('版本不一样'); this.link.stop(); this.render(); }
     else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
     else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
@@ -687,7 +690,7 @@ const node = {
     const st = this.stage, w = this.welcomed, sy = this.clock.synced, un = this.player?.running, pl = st === 'play' && performance.now() - (this.lastRx || 0) < 3000;
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
     $('#steps').innerHTML = [
-      ...(this.replaced ? [`<div class="step">⚠️ 这台设备在另一个分页打开了，这个分页已经停下来。<div><button class="btn" onclick="location.reload()">改用这个分页</button></div></div>`] : []),
+      ...(this.replaced ? [`<div class="step">⚠️ ${this.oldVer ? '这个网页跟电脑上的版本不一样，请重新整理' : '这台设备在另一个分页打开了，这个分页已经停下来。'}<div><button class="btn" onclick="location.reload()">${this.oldVer ? '重新整理' : '改用这个分页'}</button></div></div>`] : []),
       step(this.link?.open, `连上控制端${this.link?.open ? `（${this.link.via}）` : ''}`, this.linkMsg || '正在连接…'),
       step(w, '控制端确认收到', '等控制端回应…'),
       step(sy, '对好时间', '正在对时…'),

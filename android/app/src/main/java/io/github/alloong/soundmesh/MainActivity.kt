@@ -25,7 +25,7 @@ import org.json.JSONObject
  */
 class MainActivity : Activity() {
     companion object {
-        private const val URL = "https://alloong.github.io/soundmesh/v1/?app=android"
+        private const val URL = "https://alloong.github.io/soundmesh/?app=android"
         private const val REQ_PROJECTION = 1
         private const val REQ_FILE = 2
         private const val REQ_PERM_CAPTURE = 3

@@ -1,4 +1,4 @@
-# SoundMesh
+# SoundMesh 3
 
 **中文** | [English](#english)
 
@@ -9,7 +9,7 @@
 
 ## 特色
 
-- **连得稳**：主通道和备用通道同时尝试，谁先连上就用谁；一定要收到控制端的回应才算连上，单向不通会自动换线；断线 5 秒内自动重连。
+- **连得稳**：每台设备只建一条连线（声音和对时各走一条通道，互不卡住）；主通道和备用通道同时尝试，谁先通用谁；一定要收到控制端回应才算连上；5 秒收不到回应就整个重连；直接连失败会改走中继服务器；同一台设备开两个分页，新的接手、旧的自动停下；旧版网页连不进新版的房间。
 - **声音无损**：48kHz / 16 位，不压缩、不加任何音效或压限。两台设备的时钟快慢差，只在最安静的地方加减一个采样点，其余采样点原封不动。
 - **对得齐**：每个采样点都排在同一个时间播放，设备之间误差通常在 1 毫秒以内。
 - **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
@@ -26,7 +26,8 @@
 
 ### 小提示
 
-- 所有设备最好连同一个 Wi-Fi；播放时手机屏幕保持亮着、留在网页里。
+- 所有设备最好连同一个 Wi-Fi；播放时手机屏幕保持亮着、留在网页里（网页会尽量让屏幕常亮）。
+- 如果某支手机本身开热点给电脑上网，那支手机可能连不稳（安卓浏览器不会走热点那张网卡直接连），会自动改走中继，但会用掉手机流量。
 - 安装 [`extension/`](extension) 里的 SoundMesh 扩展（[下载 zip](soundmesh-extension.zip)，解压后在 `chrome://extensions` 开开发者模式、加载已解压的扩展程序）：在影片分页按扩展图标送声音就不会出现「正在共享」提示条，也才能显示 YouTube Music 的歌词。
 - 有问题时按控制端右下角的「📋 诊断资料」，把内容复制给开发者。
 
@@ -37,8 +38,7 @@
 | `index.html` | 网站本体（由 `source/` 自动生成的单一文件） |
 | `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`lyrics.js` 歌词、`app.js` 界面 |
 | `extension/` | Chrome 扩展（送分页声音不出现提示条、读取 YouTube Music 正在放的歌和歌词、视频画面延后） |
-| `v1/`、`source/v1/` | 旧版（含歌词、乐团分声部等功能），保留备查 |
-| `android/` | 旧版的安卓 App（让手机当控制端），打开的是 `v1/` |
+| `android/` | 安卓 App 外壳（打开网站）；旧版的“手机当控制端”功能还没搬到第 3 版 |
 
 重新生成网站：`python3 source/build.py`（会覆盖根目录的 `index.html`）。
 
@@ -46,9 +46,9 @@
 
 <a id="english"></a>
 
-# SoundMesh (English)
+# SoundMesh 3 (English)
 
-[中文](#soundmesh) | **English**
+[中文](#soundmesh-3) | **English**
 
 Turn your computer, phones and tablets into **one synchronized speaker system**: whatever the computer plays, every device plays at the same moment, losslessly.
 No apps, no accounts. Open a web page, scan a QR code, done.
@@ -57,7 +57,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 
 ## Highlights
 
-- **Reliable connection**: the main and backup channels are tried at the same time and the first to connect wins. A device only counts as connected after the host replies, so one-way links are detected and replaced automatically. Dropped links reconnect within 5 seconds.
+- **Reliable connection**: one link per device (audio and clock sync travel in separate channels so neither blocks the other). Main and backup channels race and the first to connect wins. A device only counts as connected after the host replies; 5 seconds of silence triggers a full reconnect; a failed direct link falls back to a relay (TURN) server. Two tabs on one device: the newer takes over and the older stops. Old pages can't join new rooms.
 - **Lossless audio**: 48 kHz / 16-bit PCM with no compression, effects or limiting. Clock drift between devices is absorbed by adding or removing a single sample at the quietest point; every other sample is passed through untouched.
 - **Sample-accurate sync**: every sample is scheduled against a shared clock, so devices typically stay within 1 ms of each other.
 - **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
@@ -75,6 +75,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 ### Tips
 
 - Keep all devices on the same Wi-Fi, and keep phone screens on with the page open while playing.
+- A phone that is itself the hotspot for the computer may not connect directly (Android browsers don't use the hotspot interface); it falls back to a relay, which uses mobile data.
 - Install the SoundMesh extension from [`extension/`](extension) ([download zip](soundmesh-extension.zip); unzip, enable Developer mode in `chrome://extensions`, then "Load unpacked"). Sending audio with the extension button avoids Chrome's "sharing this tab" bar, and the extension is required for YouTube Music lyrics.
 - If something goes wrong, click "📋 诊断资料" (diagnostics) at the bottom right of the host page and share the text.
 
@@ -85,7 +86,6 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 | `index.html` | The app (a single file generated from `source/`) |
 | `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `lyrics.js` lyrics, `app.js` UI |
 | `extension/` | Chrome extension (no sharing bar, reads YouTube Music's current song and lyrics, delayed video picture) |
-| `v1/`, `source/v1/` | The previous version (lyrics, band mode and more), kept for reference |
-| `android/` | Android app for the previous version (phone as host); it opens `v1/` |
+| `android/` | Android app shell (opens the site); the old phone-as-host feature has not been ported to version 3 |
 
 Rebuild the site: `python3 source/build.py` (overwrites `index.html` at the repo root).

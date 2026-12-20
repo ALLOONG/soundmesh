@@ -1,4 +1,4 @@
-// SoundMesh 2 连接层（第 3 版，重写）
+// SoundMesh 3 连接层
 // 经验：
 // 1. 公共配对服务器有时很慢：主通道（PeerJS）和备用通道（Trystero/Nostr）同时尝试，谁先通用谁。
 // 2. 每台设备只建“一条”WebRTC 连线（以前 PeerJS 一台要两条，手机要成功两次才算连上）。
@@ -6,7 +6,7 @@
 //    两条通道各自排队，声音塞车时对时讯息不会被卡在后面。
 // 3. 通道打开 ≠ 真的连通：由 app 层的“打招呼/对时”确认，几秒收不到任何回应就整个重来。
 // 4. 配对服务器只负责介绍；连上之后它断线重连都不理，绝不因此拆掉正在用的连线。
-const PREFIX = 'sm2-';
+const PREFIX = 'sm3-'; // 版本前缀：旧版的网页根本找不到新版的房间，不会混在一起
 
 // 中继（TURN）：两台设备“直接”连不好时，改成都连到网络上的中继服务器，由它转送。
 // 典型情况：手机本身开热点给电脑上网——安卓的浏览器不会用“热点那张网卡”直接连，
@@ -54,7 +54,7 @@ function peerOptions(turn = [], relayOnly = false) {
   return { ...base, host, port: Number(port) || 9000, path: '/', secure: location.protocol === 'https:' && host !== 'localhost' };
 }
 function trysteroConfig() {
-  const cfg = { appId: 'soundmesh2.alloong.github.io', rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
+  const cfg = { appId: 'soundmesh3.alloong.github.io', rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
   const relay = new URLSearchParams(location.search).get('relay'); // 测试用：指定中继
   if (relay) cfg.relayConfig = { urls: [relay], redundancy: 1 };
   return cfg;
@@ -134,7 +134,7 @@ class TrysteroHost extends Emitter {
   constructor(code) {
     super(); this.clients = new Map();
     if (!window.Trystero) return;
-    try { this.room = window.Trystero.joinRoom(trysteroConfig(), 'sm2-' + code.toLowerCase()); } catch { return; }
+    try { this.room = window.Trystero.joinRoom(trysteroConfig(), 'sm3-' + code.toLowerCase()); } catch { return; }
     this.ctl = this.room.makeAction('ctl'); this.bin = this.room.makeAction('bin');
     this.room.onPeerJoin((peerId) => {
       const id = typeof peerId === 'string' ? peerId : peerId?.peerId;
@@ -215,7 +215,7 @@ class TrysteroNode extends Emitter {
     super(); this.via = '备用通道'; this.open = false; this.host = null;
     queueMicrotask(() => {
       if (!window.Trystero) return;
-      try { this.room = window.Trystero.joinRoom(trysteroConfig(), 'sm2-' + code.toLowerCase()); } catch { this.emit('status', 'signal-error'); return; }
+      try { this.room = window.Trystero.joinRoom(trysteroConfig(), 'sm3-' + code.toLowerCase()); } catch { this.emit('status', 'signal-error'); return; }
       this.ctl = this.room.makeAction('ctl'); this.bin = this.room.makeAction('bin');
       const pid = (m) => (typeof m === 'string' ? m : m?.peerId);
       this.ctl.onMessage((d, meta) => {
