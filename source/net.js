@@ -59,7 +59,8 @@ class PeerHost extends Emitter {
         else this.emit('msg', { client: c, msg: d });
       });
       const gone = () => {
-        if (conn.label === 'bin') c.bin = null; else c.ctl = null;
+        // 只清掉“关掉的这一条”：同一支手机可能已经换了新的连线，不能连新的一起清掉（以前会这样，控制端就送不出回应）
+        if (conn.label === 'bin') { if (c.bin === conn) c.bin = null; } else if (c.ctl === conn) c.ctl = null;
         if (!c.ctl && !c.bin) { this.clients.delete(key); this.emit('gone', c); }
       };
       conn.on('close', gone); conn.on('error', gone);
@@ -139,7 +140,8 @@ class PeerNode extends Emitter {
     if (this.closed || this.open) return;
     this.connecting = true;
     clearTimeout(this.tConn);
-    this.tConn = setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; this.connect(); } }, 12000); // 12 秒还没打开：再试一次
+    // 25 秒还没打开（很慢的网络）：整个重新开始（新的身份），不要在旧的连线还没结束时又开一条
+    this.tConn = setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; try { this.peer.destroy(); } catch {} this.start(); } }, 25000);
     try { this.ctl?.close(); this.bin?.close(); } catch {}
     const id = PREFIX + this.code.toLowerCase();
     const ctl = (this.ctl = this.peer.connect(id, { label: 'ctl', serialization: 'json', reliable: true }));

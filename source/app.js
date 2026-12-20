@@ -112,9 +112,11 @@ const host = {
       return;
     }
     const d = c.did && this.devs.get(c.did);
-    if (!d || d.client !== c) return;
-    if (m.t === 'ping') { d.lastPing = hostNow(); this.link.send(c, { t: 'pong', c: m.c, s: hostNow() }); }
-    else if (m.t === 'stats') {
+    if (!d) return;
+    // 对时：不管从哪一条连线来都回应（回应本身不会出错，不回应手机就永远对不好时间）
+    if (m.t === 'ping') { this.link.send(c, { t: 'pong', c: m.c, s: hostNow() }); if (d.client === c) d.lastPing = hostNow(); return; }
+    if (d.client !== c) return;
+    if (m.t === 'stats') {
       const prevLate = d.stats?.late;
       d.stats = m.s || {}; d.statsAt = Date.now();
       if (Number.isFinite(prevLate) && d.stats.late > prevLate + 2 && !this.calibrating && Date.now() - (this.calEndAt || 0) > 5000) this.lateAt = Date.now(), this.raiseLd(`${d.name} 的声音来不及播`);
@@ -526,7 +528,8 @@ const node = {
   clock: new Clock(), stage: 'idle',
   async join(code) {
     this.code = code;
-    this.did = store.get('sm2-did', null) || rid(8); store.set('sm2-did', this.did);
+    // 身份存在“这个分页”里（重新整理还是同一台；另开一个分页就是另一台，两个分页不会互相抢连线）
+    try { this.did = sessionStorage.getItem('sm2-did') || rid(8); sessionStorage.setItem('sm2-did', this.did); } catch { this.did = rid(8); }
     this.name = $('#nodeName').value.trim() || `${TYPE[deviceType()].slice(3)} ${String.fromCharCode(65 + Math.floor(Math.random() * 26))}`;
     store.set('sm2-name', this.name);
     // 这一下“点击”就把声音开启（手机浏览器规定一定要用户碰过才能出声）
