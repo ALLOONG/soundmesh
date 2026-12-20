@@ -1,7 +1,9 @@
 import re, pathlib
 src = pathlib.Path(__file__).parent
 VEN = pathlib.Path(__file__).parent / 'vendor'
-js = []
+import datetime
+BUILD = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%m-%d %H:%M')
+js = [f"const BUILD = '{BUILD}';"]
 for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'lyrics.js', 'app.js']:
     t = (src / f).read_text()
     t = re.sub(r'^import .*?;\s*$', '', t, flags=re.M)

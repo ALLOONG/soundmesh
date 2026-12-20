@@ -100,22 +100,32 @@ const host = {
   onMsg(c, m) {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'hello') {
+      // 打招呼可以重复送（手机没收到回应就每 0.4 秒再送一次）；每次都回应，不会出错
       const d = this.addDev({ did: String(m.did).slice(0, 20), name: String(m.name || '').slice(0, 24), type: m.type });
-      // 同一台设备重新连线：旧的连线作废（以后只送给新的），避免同一段声音送两次
-      if (d.client && d.client !== c) try { this.link.drop(d.client); } catch {}
-      const fresh = d.client !== c;
-      d.hellos = (d.hellos || 0) + 1; if (fresh) d.links = (d.links || 0) + 1;
-      d.client = c; c.did = d.did; d.lastPing = hostNow(); d.via = c.via;
-      this.link.send(c, { t: 'welcome', ver: VER });
+      const old = d.client;
+      if (old && old !== c) {
+        // 同一台设备换了新连线：旧的作废。如果是“另一个分页”（sid 不同），先告诉旧分页它被取代了，叫它别再重连来抢
+        if (old.sid && m.sid && old.sid !== m.sid) this.link.send(old, { t: 'replaced' });
+        setTimeout(() => { try { this.link.drop(old); } catch {} }, 300);
+      }
+      d.hellos = (d.hellos || 0) + 1;
+      if (old !== c) { d.links = (d.links || 0) + 1; d.client = c; }
+      c.did = d.did; c.sid = m.sid; d.sid = m.sid; d.build = m.build; d.lastPing = hostNow(); d.via = c.via;
+      this.link.send(c, { t: 'welcome', ver: VER, c: m.c, s: hostNow() });
       this.sendPlan(d);
-      if (fresh) this.render();
+      if (old !== c) this.render();
+      return;
+    }
+    if (m.t === 'ping') {
+      // 对时：不认识这条连线（例如控制端重新整理过）就请它重新打招呼；认识就一定回应
+      if (!c.did) { this.link.send(c, { t: 'who' }); return; }
+      this.link.send(c, { t: 'pong', c: m.c, s: hostNow() });
+      const d = this.devs.get(c.did);
+      if (d) { d.pings = (d.pings || 0) + 1; if (d.client === c) d.lastPing = hostNow(); }
       return;
     }
     const d = c.did && this.devs.get(c.did);
-    if (!d) return;
-    // 对时：不管从哪一条连线来都回应（回应本身不会出错，不回应手机就永远对不好时间）
-    if (m.t === 'ping') { this.link.send(c, { t: 'pong', c: m.c, s: hostNow() }); if (d.client === c) d.lastPing = hostNow(); return; }
-    if (d.client !== c) return;
+    if (!d || d.client !== c) return;
     if (m.t === 'stats') {
       const prevLate = d.stats?.late;
       d.stats = m.s || {}; d.statsAt = Date.now();
@@ -389,8 +399,8 @@ const host = {
       if (b.dataset.k === 'forget' && d.did !== 'self') { if (d.client) this.link.drop(d.client); this.devs.delete(d.did); this.render(); }
     });
     $('#diagBtn').onclick = () => {
-      const lines = [`SoundMesh 2 诊断 ${new Date().toLocaleString()}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
-      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 类型=${d.type} 微调=${d.trim} 位置=(${r2(d.x)},${r2(d.y)})`); }
+      const lines = [`SoundMesh 2 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
+      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 位置=(${r2(d.x)},${r2(d.y)})`); }
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
   },
@@ -529,7 +539,10 @@ const node = {
   async join(code) {
     this.code = code;
     // 身份存在“这个分页”里（重新整理还是同一台；另开一个分页就是另一台，两个分页不会互相抢连线）
-    try { this.did = sessionStorage.getItem('sm2-did') || rid(8); sessionStorage.setItem('sm2-did', this.did); } catch { this.did = rid(8); }
+    // 设备身份存在这个浏览器里（重新加入还是同一台，位置和校准都记得）；sid 是“这一次打开的网页”。
+    // 同一个浏览器开了两个分页：新的那个接手，旧的那个会收到“被取代”，自己停下来，不会两个互相抢
+    this.did = store.get('sm2-did', null) || rid(8); store.set('sm2-did', this.did);
+    this.sid = rid(6); this.tx = 0; this.rxPong = 0; this.links = 0;
     this.name = $('#nodeName').value.trim() || `${TYPE[deviceType()].slice(3)} ${String.fromCharCode(65 + Math.floor(Math.random() * 26))}`;
     store.set('sm2-name', this.name);
     // 这一下“点击”就把声音开启（手机浏览器规定一定要用户碰过才能出声）
@@ -544,45 +557,57 @@ const node = {
     this.link.addEventListener('status', (e) => this.onStatus(e.detail));
     this.link.addEventListener('msg', (e) => this.onMsg(e.detail));
     this.link.addEventListener('bin', (e) => this.onBin(e.detail));
-    setInterval(() => this.heartbeat(), 1000);
+    this.connSince = performance.now();
+    setInterval(() => this.heartbeat(), 100);
     setInterval(() => this.render(), 500);
     setInterval(() => { if (!this.awakeOk()) this.keepAwake(); }, 10000);
   },
   onStatus(s) {
     this.linkMsg = { connecting: '正在连接控制端…', 'no-host': '找不到这个房间（控制端的网页关了，或房间码不对），重试中…', 'signal-error': '连不上配对服务器，重试中…', lost: '连接断了，重新连接中…' }[s] || '';
+    const now = performance.now();
     if (s === 'open') {
-      this.stage = 'hello'; this.welcomed = false; this.helloAt = performance.now(); this.lastRx = performance.now();
-      this.sayHello();
-    } else if (s === 'lost' || s === 'connecting') { this.stage = 'connect'; this.welcomed = false; }
+      this.links++; this.stage = 'hello'; this.welcomed = false; this.openAt = now; this.lastRx = now; this.lastHi = 0;
+    } else if (s === 'lost' || s === 'connecting') { this.stage = 'connect'; this.welcomed = false; this.connSince = now; }
     this.log(s);
     this.render();
   },
+  restart(why) { this.log(why); this.welcomed = false; this.stage = 'connect'; this.connSince = performance.now(); this.link.restart(); },
+  // 每 0.1 秒检查一次。整个连线只有三种状态，规则很单纯：
+  // 1. 还没打开：30 秒都打不开就整个重来
+  // 2. 打开了、还没被确认：每 0.4 秒打一次招呼（重复送没关系），7 秒都没回应就整个重来
+  // 3. 确认了：对时请求一开始密集送（0.15 秒一次）直到对好，之后每秒一次；5 秒什么都没收到＝卡住，整个重来
   heartbeat() {
+    if (this.replaced) return;
     const now = performance.now();
-    if (!this.link?.open) return;
-    // 打开了通道却等不到控制端的欢迎：每秒再打一次招呼，8 秒都没回应才换一条连线
+    if (!this.link.open) { if (now - this.connSince > 30000) this.restart('timeout'); return; }
     if (!this.welcomed) {
-      if (now - this.helloAt > 8000) { this.linkMsg = '控制端没有回应，换一条连线重试…'; this.log('no-welcome'); this.link.restart(); }
-      else this.sayHello();
+      if (now - this.lastHi > 400) this.sayHello();
+      if (now - this.openAt > 7000) this.restart('no-welcome');
       return;
     }
-    this.link.send({ t: 'ping', c: now });
-    // 5 秒没收到任何回应＝连接假死：马上重新连线（不等浏览器 30 秒后才发现）
-    if (now - this.lastRx > 6000) { this.linkMsg = '连接卡住了，重新连接中…'; this.welcomed = false; this.log('stall'); this.link.restart(); return; }
-    this.sendStats();
+    const every = this.clock.samples.length >= 8 ? 1000 : 150;
+    if (now - (this.lastPingTx || 0) >= every) { this.lastPingTx = now; this.tx++; this.link.send({ t: 'ping', c: now }); }
+    if (now - this.lastRx > 5000) { this.linkMsg = '连接卡住了，重新连接中…'; this.restart('stall'); return; }
+    if (now - (this.lastStats || 0) >= 1000) { this.lastStats = now; this.sendStats(); }
   },
-  sayHello() { this.link.send({ t: 'hello', did: this.did, name: this.name, type: deviceType(), ver: VER }); },
-  // 手机画面上的连线纪录（最近 6 件事），出问题时看得到发生了什么
+  sayHello() { this.lastHi = performance.now(); this.link.send({ t: 'hello', did: this.did, sid: this.sid, name: this.name, type: deviceType(), ver: VER, build: BUILD, c: performance.now() }); },
+  // 手机画面上的连线纪录（最近 8 件事），出问题时看得到发生了什么
   log(ev) {
-    const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住' }[ev] || ev;
-    (this.events ||= []).push(`${new Date().toLocaleTimeString()} ${txt}${this.link?.via ? '（' + this.link.via + '）' : ''}`);
-    if (this.events.length > 6) this.events.shift();
+    const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住', timeout: '太久连不上', who: '控制端要求重新打招呼', replaced: '被另一个分页取代' }[ev] || ev;
+    (this.events ||= []).push(`${new Date().toLocaleTimeString()} ${txt}${this.link?.via ? '（' + this.link.via + '）' : ''} · 对时 ${this.rxPong}/${this.tx}`);
+    if (this.events.length > 8) this.events.shift();
   },
-  burst(n) { let i = 0; const t = setInterval(() => { if (i++ >= n || !this.welcomed) return clearInterval(t); this.link.send({ t: 'ping', c: performance.now() }); }, 80); },
   onMsg(m) {
     this.lastRx = performance.now();
-    if (m.t === 'welcome') { if (this.welcomed) return; this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.burst(12); this.log('welcome'); }
-    else if (m.t === 'pong') { const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) this.player.reset(); }
+    if (m.t === 'welcome') {
+      if (this.welcomed) return;
+      this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.lastPingTx = 0;
+      if (Number.isFinite(m.c)) this.clock.add(m.c, m.s); // 招呼的回应本身就是一次对时
+      this.log('welcome');
+    }
+    else if (m.t === 'pong') { this.rxPong++; const was = this.clock.synced; this.clock.add(m.c, m.s); if (!was && this.clock.synced) { this.player.reset(); this.log('对好时间'); } }
+    else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
+    else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
     else if (m.t === 'beep') { this.player.unlock().catch(() => {}); beep(this.player.ctx); }
     else if (m.t === 'wake') { this.player.ctx.resume().catch(() => {}); this.keepAwake(); this.sendStats(); setTimeout(() => this.sendStats(), 600); }
@@ -639,6 +664,7 @@ const node = {
     const st = this.stage, w = this.welcomed, sy = this.clock.synced, un = this.player?.running, pl = st === 'play' && performance.now() - (this.lastRx || 0) < 3000;
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
     $('#steps').innerHTML = [
+      ...(this.replaced ? [`<div class="step">⚠️ 这台设备在另一个分页打开了，这个分页已经停下来。<div><button class="btn" onclick="location.reload()">改用这个分页</button></div></div>`] : []),
       step(this.link?.open, `连上控制端${this.link?.open ? `（${this.link.via}）` : ''}`, this.linkMsg || '正在连接…'),
       step(w, '控制端确认收到', '等控制端回应…'),
       step(sy, '对好时间', '正在对时…'),
@@ -648,6 +674,7 @@ const node = {
     $('#tapToFix').hidden = !!un;
     $('#nodeLog').textContent = (this.events || []).join('\n');
     const s = this.player?.stats || {};
+    $('#nodeVer').textContent = `版本 ${BUILD} · 连线 ${this.links} 次 · 对时 收到 ${this.rxPong} / 送出 ${this.tx}`;
     $('#nodeInfo').textContent = w ? `往返 ${this.clock.rtt === null ? '—' : r1(this.clock.rtt)} ms · 收到 ${s.got} 段 · 迟到 ${s.late} · 补偿 ${s.conceals} · 时间误差 ${s.err === null ? '—' : r2(s.err)} ms · 屏幕常亮 ${this.wake ? '✅' : this.awakeOk() ? '✅（后备方式）' : '❌ 可能会熄屏，请在设定里把自动锁定调长'}` : '';
   },
 };

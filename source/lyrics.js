@@ -30,7 +30,7 @@ export function parseLrc(lrc) {
 export function estimateTimes(text, dur) {
   const rows = String(text || '').split(/\r?\n/).map((s) => s.trim()).filter((s) => !/^\[.*\]$|^\(.*\)$/.test(s));
   const D = dur > 20 ? dur : 210, intro = Math.min(20, Math.max(6, D * 0.08)), outro = D * 0.06;
-  const w = rows.map((s) => (s ? 2 + (s.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length + (s.match(/[a-z0-9]/gi) || []).length * 0.33 : 3));
+  const w = rows.map((s) => (s ? 2 + (s.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length + (s.match(/[a-z0-9]/gi) || []).length * 0.33 : 7)); // 空行＝段落之间，通常有间奏
   const total = w.reduce((a, b) => a + b, 0) || 1, span = Math.max(10, D - intro - outro);
   let t = intro; const out = [];
   rows.forEach((s, i) => { if (s) out.push({ t, text: s, est: t }); t += (w[i] / total) * span; });
@@ -49,8 +49,8 @@ export const lyrics = {
     $('#lyricBtn').onclick = () => this.open(true);
     $('#lyricMini').onclick = () => this.open(true);
     $('#lyClose').onclick = () => this.open(false);
-    $('#lyEarlier').onclick = () => { this.offset -= 0.5; this.tick(true); };
-    $('#lyLater').onclick = () => { this.offset += 0.5; this.tick(true); };
+    $('#lyEarlier').onclick = () => this.adjust(+0.25); // 歌词早一点＝让歌词时间往前跑
+    $('#lyLater').onclick = () => this.adjust(-0.25);
     $('#lyReload').onclick = () => { if (this.now) { this.key = ''; this.onNow(this.now); } };
     $('#lyLines').addEventListener('click', (e) => { const el = e.target.closest('[data-i]'); if (el) this.tapLine(Number(el.dataset.i)); });
     setInterval(() => this.tick(), 250);
@@ -65,6 +65,15 @@ export const lyrics = {
     if (key !== this.key && n.title) { this.key = key; this.load(n, key); }
   },
   // 你“听到”的歌曲时间（秒）
+  // 歌词提早 0.3 秒亮起：眼睛读完要一点时间，刚好在开唱时读到（卡拉 OK 的做法）
+  LEAD: 0.3,
+  // 你手动调过的偏移会“学起来”一半，套用到之后每一首同步歌词（每套设备的延迟不太一样）
+  bias() { return this.mode === 'synced' ? store.get('sm2-ly-bias', 0) : 0; },
+  adjust(delta) {
+    if (this.mode === 'synced') { const b = store.get('sm2-ly-bias', 0), nb = Math.max(-3, Math.min(3, b + delta * 0.5)); store.set('sm2-ly-bias', nb); this.offset += delta - (nb - b); }
+    else this.offset += delta;
+    this.cur = -2; this.tick(true);
+  },
   pos() {
     const n = this.now; if (!n) return 0;
     let p = n.pos + (n.paused ? 0 : ((Date.now() - n.t) / 1000) * (n.rate || 1));
@@ -72,7 +81,7 @@ export const lyrics = {
       const act = this.host.active(), avgD = act.length ? act.reduce((a, d) => a + this.host.planOf(d).D, 0) / act.length : 0;
       p -= (this.host.ld + avgD) / 1000;
     }
-    return p + this.offset;
+    return p + this.offset + this.bias() + this.LEAD;
   },
   async get(path, params) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 7000);
@@ -120,7 +129,7 @@ export const lyrics = {
   tapLine(i) {
     const L = this.lines[i]; if (!L) return;
     // 同步歌词：整体移动，让“这一句”刚好从现在开始
-    if (this.mode === 'synced') { const raw = this.pos() - this.offset; this.offset = L.t - raw; this.cur = -2; this.tick(true); return; }
+    if (this.mode === 'synced') { this.adjust(L.t - this.pos()); return; }
     // 估计时间的歌词：记下对准点（第几句 ↔ 现在的时间），对准点之间按比例调整
     this.anchors.set(i, this.pos());
     const an = [...this.anchors].map(([k, v]) => [this.lines[k].est, v]).sort((a, b) => a[0] - b[0]);

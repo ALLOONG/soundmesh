@@ -1,10 +1,11 @@
-// SoundMesh 2 连接层
+// SoundMesh 2 连接层（第 3 版，重写）
 // 经验：
-// 1. 公共信令服务器有时很慢：主通道（PeerJS）和备用通道（Trystero/Nostr）同时尝试，谁先通用谁，另一条关掉，
-//    不再“6 秒就换、换来换去永远连不好”。
-// 2. 通道打开 ≠ 真的连通：节点要收到控制端的 welcome 才算连上（双向确认），由 app 层判断。
-// 3. 断线/假死由 app 层的心跳判断（几秒收不到回应就 kick 重新竞赛）。
-
+// 1. 公共配对服务器有时很慢：主通道（PeerJS）和备用通道（Trystero/Nostr）同时尝试，谁先通用谁。
+// 2. 每台设备只建“一条”WebRTC 连线（以前 PeerJS 一台要两条，手机要成功两次才算连上）。
+//    控制讯息走 PeerJS 的通道；声音走同一条连线上另开的“约定好的”通道（id 固定，不用再配对），
+//    两条通道各自排队，声音塞车时对时讯息不会被卡在后面。
+// 3. 通道打开 ≠ 真的连通：由 app 层的“打招呼/对时”确认，几秒收不到任何回应就整个重来。
+// 4. 配对服务器只负责介绍；连上之后它断线重连都不理，绝不因此拆掉正在用的连线。
 const PREFIX = 'sm2-';
 
 function peerOptions() {
@@ -39,6 +40,29 @@ export function unpackBin(buf) {
 class Emitter extends EventTarget { emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); } }
 
 // ================= 控制端：同时开两个入口 =================
+const AUDIO_ID = 100; // 声音通道的固定编号：两边都直接开这个编号，不需要再交换讯息
+
+function audioChannel(conn, onData) {
+  // 在同一条 WebRTC 连线上开“约定好”的第二条通道（两边各开一次，自动接在一起）
+  const pc = conn.peerConnection;
+  if (!pc) return null;
+  try {
+    const ch = pc.createDataChannel('sm-audio', { negotiated: true, id: AUDIO_ID, ordered: true });
+    ch.binaryType = 'arraybuffer';
+    ch.onmessage = (e) => { try { onData(unpackBin(e.data)); } catch {} };
+    return ch;
+  } catch { return null; }
+}
+function sendCtl(conn, m) {
+  if (!conn?.open) return false;
+  try { conn.dataChannel ? conn.dataChannel.send(JSON.stringify(m)) : conn.send(JSON.stringify(m)); return true; } catch { return false; }
+}
+function parseCtl(d) {
+  if (typeof d === 'string') { try { return JSON.parse(d); } catch { return null; } }
+  if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) { try { return JSON.parse(new TextDecoder().decode(d)); } catch { return null; } }
+  return d && typeof d === 'object' ? d : null;
+}
+
 class PeerHost extends Emitter {
   constructor(code) { super(); this.code = code; this.clients = new Map(); this.start(); }
   start() {
@@ -50,26 +74,21 @@ class PeerHost extends Emitter {
       else if (e.type !== 'peer-unavailable') this.emit('status', 'error:' + (e.type || e.message));
     });
     peer.on('connection', (conn) => {
-      const key = 'p:' + conn.peer;
-      const c = this.clients.get(key) || { key, via: '主通道', ctl: null, bin: null, did: null, link: this };
-      this.clients.set(key, c);
-      if (conn.label === 'bin') c.bin = conn; else c.ctl = conn;
-      conn.on('data', (d) => {
-        if (conn.label === 'bin') this.emit('bin', { client: c, data: unpackBin(d) });
-        else this.emit('msg', { client: c, msg: d });
-      });
-      const gone = () => {
-        // 只清掉“关掉的这一条”：同一支手机可能已经换了新的连线，不能连新的一起清掉（以前会这样，控制端就送不出回应）
-        if (conn.label === 'bin') { if (c.bin === conn) c.bin = null; } else if (c.ctl === conn) c.ctl = null;
-        if (!c.ctl && !c.bin) { this.clients.delete(key); this.emit('gone', c); }
-      };
+      // 每条连线就是一个独立的客户（不再用对方的 id 合并）：哪条讯息从哪条来，就从哪条回
+      const c = { key: 'p:' + conn.peer + ':' + conn.connectionId, via: '主通道', conn, audio: null, did: null, link: this, alive: true };
+      this.clients.set(c.key, c);
+      const ready = () => { if (!c.audio) c.audio = audioChannel(conn, (data) => this.emit('bin', { client: c, data })); };
+      conn.on('open', ready);
+      if (conn.open) ready();
+      conn.on('data', (d) => { const m = parseCtl(d); if (m) this.emit('msg', { client: c, msg: m }); });
+      const gone = () => { if (!c.alive) return; c.alive = false; this.clients.delete(c.key); try { c.audio?.close(); } catch {} this.emit('gone', c); };
       conn.on('close', gone); conn.on('error', gone);
     });
   }
-  send(c, m) { if (c.ctl?.open) try { c.ctl.send(m); return true; } catch {} return false; }
-  sendBin(c, buf) { if (c.bin?.open) try { c.bin.send(buf); return true; } catch {} return false; }
-  buffered(c) { return c.bin?.dataChannel?.bufferedAmount || 0; }
-  drop(c) { try { c.ctl?.close(); c.bin?.close(); } catch {} this.clients.delete(c.key); }
+  send(c, m) { return sendCtl(c.conn, m); }
+  sendBin(c, buf) { if (c.audio?.readyState === 'open') try { c.audio.send(buf); return true; } catch {} return false; }
+  buffered(c) { return c.audio?.bufferedAmount || 0; }
+  drop(c) { try { c.audio?.close(); } catch {} try { c.conn.close(); } catch {} }
 }
 
 class TrysteroHost extends Emitter {
@@ -125,37 +144,30 @@ class PeerNode extends Emitter {
   start() {
     if (this.closed) return;
     const peer = (this.peer = new window.Peer(peerOptions()));
-    // 配对服务器只负责“介绍”两台设备认识；声音通道建好之后就用不到它了。
-    // 手机浏览器常常跟配对服务器断线又重连（会再触发一次 open、或报 network 错误）：
-    // 声音通道还开着的时候一律不理，绝对不要因此拆掉正在用的通道（以前就是这样害手机一直重连）
-    peer.on('open', () => { if (!this.open && !this.connecting) this.connect(); });
+    // 配对服务器只负责“介绍”。手机常常跟它断线又重连：连线已经开着的时候一律不理
+    peer.on('open', () => { if (!this.conn && !this.open) this.connect(); });
     peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed && !this.closed) try { peer.reconnect(); } catch {} }, 1500));
     peer.on('error', (e) => {
       if (this.closed || this.open) return;
-      if (e.type === 'peer-unavailable') { this.connecting = false; this.emit('status', 'no-host'); setTimeout(() => !this.open && !this.closed && this.connect(), 3000); }
-      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { this.emit('status', 'signal-error'); setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; try { peer.destroy(); } catch {} this.start(); } }, 3000); }
+      if (e.type === 'peer-unavailable') { this.conn = null; this.emit('status', 'no-host'); setTimeout(() => !this.open && !this.closed && this.connect(), 3000); }
+      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) this.emit('status', 'signal-error');
     });
   }
   connect() {
-    if (this.closed || this.open) return;
-    this.connecting = true;
-    clearTimeout(this.tConn);
-    // 25 秒还没打开（很慢的网络）：整个重新开始（新的身份），不要在旧的连线还没结束时又开一条
-    this.tConn = setTimeout(() => { if (!this.open && !this.closed) { this.connecting = false; try { this.peer.destroy(); } catch {} this.start(); } }, 25000);
-    try { this.ctl?.close(); this.bin?.close(); } catch {}
-    const id = PREFIX + this.code.toLowerCase();
-    const ctl = (this.ctl = this.peer.connect(id, { label: 'ctl', serialization: 'json', reliable: true }));
-    const bin = (this.bin = this.peer.connect(id, { label: 'bin', serialization: 'raw', reliable: true }));
-    const check = () => { if (ctl.open && bin.open && !this.open && this.ctl === ctl) { this.open = true; this.connecting = false; clearTimeout(this.tConn); this.emit('status', 'open'); } };
-    ctl.on('open', check); bin.on('open', check);
-    ctl.on('data', (m) => this.emit('msg', m));
-    bin.on('data', (d) => this.emit('bin', unpackBin(d)));
-    const lost = () => { if (this.ctl !== ctl || this.closed || !this.open) return; this.open = false; this.connecting = false; this.emit('status', 'lost'); };
-    ctl.on('close', lost); bin.on('close', lost); ctl.on('error', lost); bin.on('error', lost);
+    if (this.closed || this.open || this.peer.destroyed) return;
+    const conn = (this.conn = this.peer.connect(PREFIX + this.code.toLowerCase(), { label: 'sm', serialization: 'raw', reliable: true }));
+    conn.on('open', () => {
+      if (this.conn !== conn || this.closed) return;
+      this.audio = audioChannel(conn, (d) => this.emit('bin', d));
+      this.open = true; this.emit('status', 'open');
+    });
+    conn.on('data', (d) => { if (this.conn === conn) { const m = parseCtl(d); if (m) this.emit('msg', m); } });
+    const lost = () => { if (this.conn !== conn || this.closed) return; const was = this.open; this.open = false; this.conn = null; if (was) this.emit('status', 'lost'); };
+    conn.on('close', lost); conn.on('error', lost);
   }
-  send(m) { if (this.ctl?.open) try { this.ctl.send(m); } catch {} }
-  sendBin(buf) { if (this.bin?.open) try { this.bin.send(buf); } catch {} }
-  close() { this.closed = true; try { this.peer.destroy(); } catch {} }
+  send(m) { sendCtl(this.conn, m); }
+  sendBin(buf) { if (this.audio?.readyState === 'open') try { this.audio.send(buf); } catch {} }
+  close() { this.closed = true; try { this.conn?.close(); } catch {} try { this.peer.destroy(); } catch {} }
 }
 
 class TrysteroNode extends Emitter {
@@ -185,8 +197,10 @@ export class Node extends Emitter {
   constructor(code) { super(); this.code = code; this.cur = null; this.cands = []; this.restart(); }
   get via() { return this.cur?.via || ''; }
   get open() { return !!this.cur?.open; }
+  stop() { this.stopped = true; clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost); for (const c of this.cands) try { c.close(); } catch {} this.cands = []; this.cur = null; }
   restart() {
-    clearTimeout(this.t2); clearTimeout(this.tAll);
+    if (this.stopped) return;
+    clearTimeout(this.t2); clearTimeout(this.tAll); clearTimeout(this.tLost);
     for (const c of this.cands) try { c.close(); } catch {}
     this.cands = []; this.cur = null;
     this.emit('status', 'connecting');
@@ -205,7 +219,10 @@ export class Node extends Emitter {
         for (const o of this.cands) if (o !== link) try { o.close(); } catch {}
         this.cands = [link];
         this.emit('status', 'open');
-      } else if (this.cur === link) this.emit('status', st);
+      } else if (this.cur === link) {
+        this.emit('status', st);
+        if (st === 'lost' && !this.stopped) { clearTimeout(this.tLost); this.tLost = setTimeout(() => !this.stopped && this.restart(), 300); } // 断了：马上整个重来
+      }
       else if (!this.cur && link === this.cands[0] && st !== 'open') this.emit('status', st);
     });
   }
