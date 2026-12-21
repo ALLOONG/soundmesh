@@ -65,7 +65,8 @@ const host = {
     this.link = new Host(code);
     this.link.addEventListener('status', (e) => {
       const s = e.detail;
-      $('#hConn').textContent = { open: '✅ 房间已开好，等设备加入', taken: '⚠️ 这个房间码已经被用了，请重新整理换一个', 'signal-lost': '⚠️ 和信令服务器断了，重连中（已连上的设备不受影响）' }[s] || s;
+      this.hConnMsg = { open: '✅ 房间已开好，等设备加入', connecting: '⏳ 正在登记房间…', taken: '⚠️ 这个房间码已经被用了，请重新整理换一个', 'signal-lost': '⚠️ 和配对服务器断了，自动重连中（已连上的设备不受影响）' }[s] || (String(s).startsWith('error:') ? '⚠️ 主通道出错，自动重试中（备用通道照常可用）' : s);
+      this.renderConn();
     });
     this.link.addEventListener('msg', (e) => this.onMsg(e.detail.client, e.detail.msg));
     this.link.addEventListener('bin', (e) => this.onBin(e.detail.client, e.detail.data));
@@ -484,6 +485,12 @@ const host = {
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
   },
+  // 控制端的每个入口：主通道（PeerJS）+ 三个备用通道。任何一个可用，设备就连得上
+  renderConn() {
+    const paths = this.link?.paths || [];
+    const ok = paths.filter((x) => x.state === 'open').length;
+    $('#hConn').innerHTML = `${esc(this.hConnMsg || '')}<div class="muted small">入口 ${ok}/${paths.length} 可用：${paths.map((x) => `${x.state === 'open' ? '✅' : '⏳'}${esc(x.via.replace('备用通道 ', ''))}`).join(' ')}</div>`;
+  },
   renderSource() {
     const on = this.cap?.running;
     $('#srcState').innerHTML = on ? `🟢 正在送出：<b>${esc(this.cap.label)}</b>` : '⚪ 还没有声音来源';
@@ -491,6 +498,7 @@ const host = {
   },
   render() {
     if (!$('#hostView') || $('#hostView').hidden) return;
+    this.renderConn();
     $('#ldInfo').textContent = `缓冲 ${this.ld} ms${this.ldWhy && Date.now() - (this.ldAt || 0) < 20000 ? `（刚因为${this.ldWhy}加大）` : ''}`;
     if (this.cap?.running) $('#level').style.width = Math.min(100, (this.cap.rms || 0) * 400) + '%';
     const mics = [['self', '这台电脑的麦克风']].concat([...this.devs.values()].filter((d) => d.did !== 'self' && this.online(d)).map((d) => [d.did, `${d.name} 的麦克风`]));
@@ -647,7 +655,8 @@ const node = {
     setInterval(() => { if (!this.awakeOk()) this.keepAwake(); }, 10000);
   },
   onStatus(s) {
-    this.linkMsg = { connecting: '正在连接控制端…', 'no-host': '找不到这个房间（控制端的网页关了，或房间码不对），重试中…', 'signal-error': '连不上配对服务器，重试中…', lost: '连接断了，重新连接中…' }[s] || '';
+    if (s === 'paths') { this.render(); return; } // 只是某条路的状况变了
+    this.linkMsg = { connecting: '正在连接控制端…', lost: '连接断了，重新连接中…' }[s] || '';
     const now = performance.now();
     if (s === 'open') {
       this.links++; this.stage = 'hello'; this.welcomed = false; this.openAt = now; this.lastRx = now; this.lastHi = 0;
@@ -685,7 +694,7 @@ const node = {
   heartbeat() {
     if (this.replaced) return;
     const now = performance.now();
-    if (!this.link.open) { if (now - this.connSince > 30000) this.restart('timeout'); return; }
+    if (!this.link.open) { if (now - this.connSince > 45000) this.restart('timeout'); return; } // 四条路同时在试，各自会重试：45 秒都不通才整个重来
     if (!this.welcomed) {
       if (now - this.lastHi > 400) this.sayHello();
       if (now - this.openAt > 7000) this.restart('no-welcome');
@@ -814,12 +823,23 @@ const node = {
     if (v) return `✅ 已开启（后备方式；系统常亮：${this.wakeErr || '没拿到'}）`;
     return `❌ 没成功（${this.wakeErr || '未知'}）：点一下画面再试，或在设定里把自动熄屏时间调长`;
   },
+  // 还没连上时：显示每条路走到哪一步，卡住时知道是哪里的问题
+  connWait() {
+    const name = { signal: '连配对服务器中', 'signal-error': '配对服务器连不上，重试中', 'no-host': '找不到这个房间', dialing: '找到电脑，正在接通', lost: '断了，重试中', open: '已连通' };
+    const paths = this.link?.paths || [];
+    const secs = Math.round((performance.now() - (this.connSince || performance.now())) / 1000);
+    const lines = paths.map((x) => `${x.via}：${name[x.state] || x.state || '准备中'}`).join('<br>');
+    const allNoHost = paths.length && paths.filter((x) => x.via === '主通道' || x.via === '中继').every((x) => x.state === 'no-host');
+    const tip = allNoHost ? '<br>⚠️ 电脑上找不到这个房间：电脑的 SoundMesh 网页要开着、房间码要一样（电脑重新整理过的话，要重新扫新的 QR 码）'
+      : secs > 20 ? '<br>💡 超过 20 秒：确认电脑那边的 SoundMesh 网页开着；两边都要能上网（手机热点要有流量）；还不行就按电脑的“📋 诊断资料”和这里的连线纪录截图给我' : '';
+    return `${this.linkMsg || '正在连接…'}（${secs} 秒）<br>${lines}${tip}`;
+  },
   render() {
     const st = this.stage, w = this.welcomed, sy = this.clock.synced, un = this.player?.running, pl = st === 'play' && performance.now() - (this.lastRx || 0) < 3000;
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
     $('#steps').innerHTML = [
       ...(this.replaced ? [`<div class="step">⚠️ ${this.oldVer ? '这个网页跟电脑上的版本不一样，请重新整理' : '这台设备在另一个分页打开了，这个分页已经停下来。'}<div><button class="btn" onclick="location.reload()">${this.oldVer ? '重新整理' : '改用这个分页'}</button></div></div>`] : []),
-      step(this.link?.open, `连上控制端${this.link?.open ? `（${this.link.via}）` : ''}`, this.linkMsg || '正在连接…'),
+      step(this.link?.open, `连上控制端${this.link?.open ? `（${this.link.via}）` : ''}`, this.connWait()),
       step(w, '控制端确认收到', '等控制端回应…'),
       step(sy, '对好时间', '正在对时…'),
       step(un, '声音已开启', '👆 点一下画面任何地方开启声音'),
