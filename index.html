@@ -2563,7 +2563,7 @@ mqtt/dist/mqtt.esm.js:
   *)
 */
 </script>
-<script type="module">const BUILD = '12-21 15:25';
+<script type="module">const BUILD = '12-21 15:27';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -4082,7 +4082,7 @@ const host = {
       d.hellos = (d.hellos || 0) + 1;
       if (old !== c) { d.links = (d.links || 0) + 1; d.client = c; }
       c.did = d.did; c.sid = m.sid; d.sid = m.sid; d.build = m.build; d.lastPing = hostNow(); d.via = c.via;
-      this.link.send(c, { t: 'welcome', ver: VER, c: m.c, s: hostNow() });
+      this.link.send(c, { t: 'welcome', ver: VER, build: BUILD, c: m.c, s: hostNow() });
       this.sendPlan(d);
       if (this.lyNow) this.link.send(c, { t: 'lyric', ...this.lyNow });
       if (old !== c) this.render();
@@ -4128,7 +4128,7 @@ const host = {
     if (!this.settings.autoLevel) return 0;
     if (d.lvlSet) return d.lvl;
     const far = Math.max(0, ...this.active().filter((x) => !x.lvlSet).map((x) => this.distOf(x)));
-    return far ? Math.max(-30, 20 * Math.log10(this.distOf(d) / far)) : 0;
+    return far ? Math.min(0, Math.max(-30, 20 * Math.log10(this.distOf(d) / far))) : 0; // 只调小，绝不放大（例如不在线的设备离得更远）
   },
   // 以你为中心：每台的方向（左右），按音量（能量）加权。左右两边的能量要一样，声音才会像是从你正前方来，
   // 不会觉得大部分声音都从右边（或左边）来。只把“比较响的那一边”调小，不放大；你手动设的音量不算在里面
@@ -4713,6 +4713,7 @@ const node = {
   onMsg(m) {
     this.lastRx = performance.now();
     if (m.t === 'welcome') {
+      this.hostBuild = m.build || '';
       if (this.welcomed) return;
       this.welcomed = true; this.stage = 'sync'; this.clock.reset(); this.player.reset(); this.lastPingTx = 0;
       if (Number.isFinite(m.c)) this.clock.add(m.c, m.s); // 招呼的回应本身就是一次对时
@@ -4837,6 +4838,7 @@ const node = {
     const step = (ok, txt, wait) => `<div class="step ${ok ? 'ok' : ''}">${ok ? '✅' : '⏳'} ${txt}${!ok && wait ? `<div class="muted small">${wait}</div>` : ''}</div>`;
     $('#steps').innerHTML = [
       ...(this.replaced ? [`<div class="step">⚠️ ${this.oldVer ? '这个网页跟电脑上的版本不一样，请重新整理' : '这台设备在另一个分页打开了，这个分页已经停下来。'}<div><button class="btn" onclick="location.reload()">${this.oldVer ? '重新整理' : '改用这个分页'}</button></div></div>`] : []),
+      ...(this.welcomed && (this.hostBuild || '') < BUILD ? [`<div class="step">⚠️ 电脑上的 SoundMesh 是旧版（${esc(this.hostBuild || '更早')}），这台是 ${BUILD}：请在电脑上按 Ctrl+F5 重新整理，再重新加入</div>`] : []),
       step(this.link?.open, `连上控制端${this.link?.open ? `（${this.link.via}）` : ''}`, this.connWait()),
       step(w, '控制端确认收到', '等控制端回应…'),
       step(sy, '对好时间', '正在对时…'),
