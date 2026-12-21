@@ -732,7 +732,8 @@ const node = {
   heartbeat() {
     if (this.replaced) return;
     const now = performance.now();
-    if (!this.link.open) { if (now - this.connSince > 45000) this.restart('timeout'); return; } // 四条路同时在试，各自会重试：45 秒都不通才整个重来
+    // 四条路同时在试，各自会重试。25 秒都不通：整个重来，改走中继（开热点的那台手机常常直连打不通，走中继就通）
+    if (!this.link.open) { if (now - this.connSince > (this.fails ? 40000 : 25000)) this.restart('timeout'); return; }
     if (!this.welcomed) {
       if (now - this.lastHi > 400) this.sayHello();
       if (now - this.openAt > prof(this.type).welcome) this.restart('no-welcome');

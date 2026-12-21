@@ -2563,7 +2563,7 @@ mqtt/dist/mqtt.esm.js:
   *)
 */
 </script>
-<script type="module">const BUILD = '12-21 15:27';
+<script type="module">const BUILD = '12-21 15:32';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -3462,6 +3462,11 @@ const PREFIX = 'sm3-'; // 版本前缀：旧版的网页根本找不到新版的
 // 中继用的是 Open Relay（免费）的“共享密钥”登录：用户名＝到期时间，密码＝用密钥算出来的签名
 const TURN_HOST = 'staticauth.openrelay.metered.ca', TURN_SECRET = 'openrelayprojectsecret';
 let turnCache = null;
+// 另外两个不用注册账号的免费中继（任何一个能用就行；浏览器会自己挑能通的那个）
+const FREE_TURN = [
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: ['turn:freeturn.net:3478', 'turn:freeturn.net:3478?transport=tcp', 'turns:freeturn.net:5349'], username: 'free', credential: 'free' },
+];
 async function turnServers() {
   if (turnCache && turnCache.exp - Date.now() / 1000 > 3600) return turnCache.list;
   try {
@@ -3469,16 +3474,17 @@ async function turnServers() {
     const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(TURN_SECRET), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
     const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username)));
     const credential = btoa(String.fromCharCode(...sig));
-    const list = [{ urls: [`turn:${TURN_HOST}:80`, `turn:${TURN_HOST}:443`, `turn:${TURN_HOST}:443?transport=tcp`, `turns:${TURN_HOST}:443?transport=tcp`], username, credential }];
+    const list = [{ urls: [`turn:${TURN_HOST}:80`, `turn:${TURN_HOST}:443`, `turn:${TURN_HOST}:443?transport=tcp`, `turns:${TURN_HOST}:443?transport=tcp`], username, credential }, ...FREE_TURN];
     turnCache = { exp, list };
     return list;
-  } catch { return []; }
+  } catch { return FREE_TURN; }
 }
 // 检查中继服务器能不能用：只准用中继、看 6 秒内能不能拿到中继地址
 async function turnCheck() {
   try {
     const t = new URLSearchParams(location.search).get('turn');
     let servers = await turnServers();
+    if (!servers.length) servers = FREE_TURN;
     if (t) { const [h, p, u, c] = t.split(':'); servers = [{ urls: `turn:${h}:${p}`, username: u, credential: c }]; }
     if (!servers.length) return false;
     const pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay' });
@@ -3501,8 +3507,9 @@ function peerOptions(turn = [], relayOnly = false) {
   const [host, port] = q.split(':');
   return { ...base, host, port: Number(port) || 9000, path: '/', secure: location.protocol === 'https:' && host !== 'localhost' };
 }
-function trysteroConfig(kind) {
-  const cfg = { appId: 'soundmesh3.alloong.github.io', rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
+// 备用通道也带上中继：直接连得通就直连（浏览器自己会优先选直连），打不通（例如开热点的那台手机）就自动改走中继
+function trysteroConfig(kind, turn = [], relayOnly = false) {
+  const cfg = { appId: 'soundmesh3.alloong.github.io', rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }, ...turn], ...(relayOnly ? { iceTransportPolicy: 'relay' } : {}) } };
   const relay = new URLSearchParams(location.search).get('relay'); // 测试用：指定中继
   if (relay && kind === 'nostr') cfg.relayConfig = { urls: [relay], redundancy: 1 };
   return cfg;
@@ -3605,9 +3612,12 @@ class PeerHost extends Emitter {
 class TrysteroHost extends Emitter {
   constructor(code, kind, label) {
     super(); this.clients = new Map(); this.kind = kind; this.via = '备用通道 ' + label; this.state = 'off';
+    if (!tjoin(kind)) return;
+    turnServers().then((turn) => this.init(code, kind, turn));
+  }
+  init(code, kind, turn) {
     const join = tjoin(kind);
-    if (!join) return;
-    try { this.room = join(trysteroConfig(kind), 'sm3-' + code.toLowerCase()); } catch (e) { this.state = 'error'; console.warn(kind, e); return; }
+    try { this.room = join(trysteroConfig(kind, turn), 'sm3-' + code.toLowerCase()); } catch (e) { this.state = 'error'; console.warn(kind, e); return; }
     this.state = 'open';
     this.ctl = this.room.makeAction('ctl'); this.bin = this.room.makeAction('bin');
     const k = kind[0];
@@ -3706,12 +3716,12 @@ class PeerNode extends Emitter {
 }
 
 class TrysteroNode extends Emitter {
-  constructor(code, kind, label) {
-    super(); this.via = '备用通道 ' + label; this.kind = kind; this.open = false; this.host = null; this.state = 'signal';
-    queueMicrotask(() => {
+  constructor(code, kind, label, relay) {
+    super(); this.via = (relay ? '中继 ' : '备用通道 ') + label; this.kind = kind; this.open = false; this.host = null; this.state = 'signal';
+    turnServers().then((turn) => {
       const join = tjoin(kind);
       if (!join || this.closed) return;
-      try { this.room = join(trysteroConfig(kind), 'sm3-' + code.toLowerCase()); } catch { this.state = 'signal-error'; this.emit('status', 'signal-error'); return; }
+      try { this.room = join(trysteroConfig(kind, turn, relay), 'sm3-' + code.toLowerCase()); } catch { this.state = 'signal-error'; this.emit('status', 'signal-error'); return; }
       this.ctl = this.room.makeAction('ctl'); this.bin = this.room.makeAction('bin');
       const pid = (m) => (typeof m === 'string' ? m : m?.peerId);
       // 找到房间里的另一台（直连已通）：问它是不是控制端（控制端的“我是控制端”可能在我们准备好之前就送出了）
@@ -3752,7 +3762,7 @@ class Node extends Emitter {
     this.emit('status', 'connecting');
     // 所有入口同时试（以前备用通道要等 2 秒才开始）：主通道（PeerJS）+ 三种备用介绍人，谁先连通用谁
     this.add(new PeerNode(this.code, this.relay));
-    for (const [kind, label] of KINDS) if (tjoin(kind)) this.add(new TrysteroNode(this.code, kind, label));
+    for (const [kind, label] of KINDS) if (tjoin(kind)) this.add(new TrysteroNode(this.code, kind, label, this.relay));
     this.tAll = setTimeout(() => { if (!this.cur) this.restart(); }, 60000);
   }
   // 每条路目前的状况（设备画面显示用）
@@ -4692,7 +4702,8 @@ const node = {
   heartbeat() {
     if (this.replaced) return;
     const now = performance.now();
-    if (!this.link.open) { if (now - this.connSince > 45000) this.restart('timeout'); return; } // 四条路同时在试，各自会重试：45 秒都不通才整个重来
+    // 四条路同时在试，各自会重试。25 秒都不通：整个重来，改走中继（开热点的那台手机常常直连打不通，走中继就通）
+    if (!this.link.open) { if (now - this.connSince > (this.fails ? 40000 : 25000)) this.restart('timeout'); return; }
     if (!this.welcomed) {
       if (now - this.lastHi > 400) this.sayHello();
       if (now - this.openAt > prof(this.type).welcome) this.restart('no-welcome');
