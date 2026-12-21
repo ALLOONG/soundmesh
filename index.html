@@ -192,7 +192,7 @@ input#nodeName { width: 100%; margin: 6px 0; }
         <label class="small toggle"><input type="checkbox" id="autoLevel" /><span></span> 自动平衡音量</label>
         <button id="lvlBtn" class="ghost small" title="不动延迟，只量音量（约 15–30 秒）">🔊 只平衡音量</button>
       </div>
-      <div class="muted small">平常按画布上的距离调：离你近的调小、远的保持。校准（或“只平衡音量”）时在你的位置实际量，连每台喇叭本身大小声的差别也一起补。设备的“音量”滑杆是你手动的偏好，会叠在上面。</div>
+      <div class="muted small">以你为中心：平常按画布上的距离调（离你近的调小），再让左右两边一样大声，声音像是从你正前方来。校准（或“只平衡音量”）时在你的位置实际量，连每台喇叭本身大小声的差别也一起补。设备的“音量”滑杆是你手动的偏好，会叠在上面。</div>
       <div id="calOut" class="small scroll"></div>
       <div class="diag"><button id="diagBtn" class="ghost small">📋 诊断资料（有问题时复制给我）</button><textarea id="diagOut" hidden rows="6" readonly></textarea></div>
     </section>
@@ -2563,7 +2563,7 @@ mqtt/dist/mqtt.esm.js:
   *)
 */
 </script>
-<script type="module">const BUILD = '12-21 15:20';
+<script type="module">const BUILD = '12-21 15:25';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -3985,6 +3985,14 @@ function deviceType() {
   return /Mobi/.test(u) ? 'phone' : 'computer';
 }
 const TYPE = { phone: '📱 手机', tablet: '📟 平板', computer: '💻 电脑' };
+// 按设备类型调整连线：手机、平板的 Wi-Fi 会省电休眠、浏览器在背景会被放慢，网络比较“一阵一阵”的，
+// 所以等回应的时间放宽一点（不要因为一下下没回应就整个重连，重连反而更伤）；送声音时堆积的上限也比较小（塞住时早点丢，不要越积越多）
+const PROFILE = {
+  computer: { choke: 512 * 1024, welcome: 7000, stall: 5000 },
+  tablet: { choke: 384 * 1024, welcome: 9000, stall: 7000 },
+  phone: { choke: 256 * 1024, welcome: 9000, stall: 7000 },
+};
+const prof = (t) => PROFILE[t] || PROFILE.phone;
 
 // 16 位 PCM（加 TPDF 抖动，量化噪声变成听不出来的平坦底噪）。48kHz 立体声 ≈ 1.5 Mbps，Wi-Fi 绰绰有余
 function encode(L, R) {
@@ -4122,7 +4130,36 @@ const host = {
     const far = Math.max(0, ...this.active().filter((x) => !x.lvlSet).map((x) => this.distOf(x)));
     return far ? Math.max(-30, 20 * Math.log10(this.distOf(d) / far)) : 0;
   },
-  gainOf(d) { return d.vol * 10 ** (this.autoDb(d) / 20); },
+  // 以你为中心：每台的方向（左右），按音量（能量）加权。左右两边的能量要一样，声音才会像是从你正前方来，
+  // 不会觉得大部分声音都从右边（或左边）来。只把“比较响的那一边”调小，不放大；你手动设的音量不算在里面
+  centre() {
+    if (!this.settings.autoLevel) return null;
+    let L = 0, R = 0, sx = 0, sy = 0, n = 0;
+    for (const x of this.active()) {
+      const dist = this.distOf(x), ux = x.x / dist, uy = x.y / dist, g2 = 10 ** (this.autoDb(x) / 10);
+      if (ux < -0.1) L += g2 * -ux; else if (ux > 0.1) R += g2 * ux;
+      sx += g2 * ux; sy += g2 * uy; n++;
+    }
+    if (n < 2) return null;
+    const k = L > 0 && R > 0 ? Math.max(-12, 10 * Math.log10(Math.min(L, R) / Math.max(L, R))) : 0;
+    return { side: L > R ? -1 : 1, k, oneSide: (L === 0) !== (R === 0), sx, sy };
+  },
+  centreDb(d, c = this.centre()) {
+    if (!c || !c.k) return 0;
+    const ux = d.x / this.distOf(d);
+    return (c.side > 0 ? ux > 0.1 : ux < -0.1) ? c.k : 0; // 比较响的那一边整边一起调小，左右能量刚好相等
+  },
+  // 最后的增益：手动音量 × 距离/实测平衡 × 左右置中
+  gainOf(d) { return d.vol * 10 ** ((this.autoDb(d) + this.centreDb(d)) / 20); },
+  centreTxt() {
+    const c = this.centre(); if (!c) return '';
+    if (c.oneSide) return '⚠️ 设备全在同一边，声音只能从那边来：把一台放到另一边';
+    // 调整后的声音中心（能量加权方向）
+    let sx = 0, sy = 0;
+    for (const x of this.active()) { const dist = this.distOf(x), g2 = 10 ** ((this.autoDb(x) + this.centreDb(x, c)) / 10); sx += g2 * x.x / dist; sy += g2 * x.y / dist; }
+    const deg = Math.round((Math.atan2(sx, -sy) * 180) / Math.PI);
+    return Math.abs(deg) <= 5 ? '🎯 声音中心：正前方' : `🎯 声音中心：偏${deg > 0 ? '右' : '左'} ${Math.abs(deg)}°`;
+  },
   // 量过的设备被拖到新位置：按距离变化修正它的量测结果（保留每台喇叭本身的差别），再让最小声的那台回到 0 dB
   moveLevel(d, oldDist) {
     if (!d.lvlSet) return;
@@ -4165,7 +4202,7 @@ const host = {
       if (!pl) continue;
       if (d.did === 'self') { this.selfPlayer.push(ts, [pl[0].slice(), pl[1].slice()]); continue; }
       if (!d.client) continue;
-      if (this.link.buffered(d.client) > 384 * 1024) { d.choked = (d.choked || 0) + 1; continue; } // 网络塞住：先丢这段（设备会补偿），不要越积越多
+      if (this.link.buffered(d.client) > prof(d.type).choke) { d.choked = (d.choked || 0) + 1; continue; } // 网络塞住：先丢这段（设备会补偿），不要越积越多
       let buf = cache.get(pl);
       if (!buf) { buf = packBin({ k: 'a', ts: Math.round(ts * 1000) / 1000 }, encode(pl[0], pl[1])); cache.set(pl, buf); }
       this.link.sendBin(d.client, buf);
@@ -4247,6 +4284,7 @@ const host = {
     const T0 = hostNow() + 600, sched = [];
     for (let r = 0; r < reps; r++) devs.forEach((d, i) => sched.push({ did: d.did, ts: T0 + (r * devs.length + i) * gap + Math.random() * (gap > 1000 ? 300 : 200) }));
     const gains = new Map(devs.map((d) => [d.did, this.gainOf(d)])); // 量的这段时间每台实际的音量（之后用来换算）
+    const cdb = new Map(devs.map((d) => [d.did, this.centreDb(d)])); // 其中“左右置中”调了多少（量音量平衡时要扣掉）
     const lo = this.ld - 300, hi = this.ld + 1800, end = Math.max(...sched.map((x) => x.ts)) + hi + 250;
     out(`🔊 ${label}：各设备轮流发出“沙沙”校准音（每台 ${reps} 次），请保持安静、不要移动设备…（约 ${Math.ceil((end - hostNow()) / 1000)} 秒）`);
     this.calGen.set(sched);
@@ -4264,7 +4302,7 @@ const host = {
       const close = vals.filter((v) => m !== null && Math.abs(v - m) <= 2); // 真实手机每次出声本来就会差 1–2ms
       const ok = close.length >= Math.max(2, Math.ceil(reps * 0.75)) && f.clarity > 4 && f.unique < 0.8;
       const rough = !ok && heard.length >= 2 && f.clarity > 5 && f.unique < 0.8 ? m : null;
-      return { d, lv: lv[i], gain: gains.get(d.did), ok, rough, val: ok ? median(close) : null, heard: heard.length, of: reps, spread: close.length > 1 ? Math.max(...close) - Math.min(...close) : null, clarity: f.clarity };
+      return { d, lv: lv[i], gain: gains.get(d.did), cdb: cdb.get(d.did) || 0, ok, rough, val: ok ? median(close) : null, heard: heard.length, of: reps, spread: close.length > 1 ? Math.max(...close) - Math.min(...close) : null, clarity: f.clarity };
     });
   },
   // 校准前检查：声音有没有被挡住、是不是在后台、连接是不是还活着、有没有在收声音
@@ -4296,7 +4334,7 @@ const host = {
   levelStep(rows, hist) {
     const lv = rows.filter((r) => r.lv && r.lv.db !== null && r.lv.n >= 2 && r.gain > 0);
     if (lv.length < 2) return null;
-    const heard = lv.map((r) => r.lv.db - 20 * Math.log10(r.d.vol)); // 扣掉你手动设的音量（那是你的偏好，不算不平衡）
+    const heard = lv.map((r) => r.lv.db - 20 * Math.log10(r.d.vol) - r.cdb); // 扣掉你手动设的音量（你的偏好）和左右置中（故意的），只看每台本身
     const spread = Math.max(...heard) - Math.min(...heard);
     for (const r of lv) (hist.get(r.d) || hist.set(r.d, []).get(r.d)).push(r.lv.db - 20 * Math.log10(r.gain));
     const est = new Map([...hist].filter(([d]) => lv.some((r) => r.d === d)).map(([d, v]) => [d, median(v)]));
@@ -4441,7 +4479,7 @@ const host = {
     });
     $('#diagBtn').onclick = () => {
       const lines = [`SoundMesh 3 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
-      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 自动音量=${r2(this.autoDb(d))}dB${d.lvlSet ? '(实测)' : '(距离)'} 位置=(${r2(d.x)},${r2(d.y)})`); }
+      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 自动音量=${r2(this.autoDb(d))}dB 置中=${r2(this.centreDb(d))}dB${d.lvlSet ? '(实测)' : '(距离)'} 位置=(${r2(d.x)},${r2(d.y)})`); }
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
   },
@@ -4465,7 +4503,7 @@ const host = {
     const sel = $('#calMic'), cur = sel.value;
     if (sel.dataset.sig !== mics.map((m) => m.join()).join('|')) { sel.innerHTML = mics.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join(''); sel.dataset.sig = mics.map((m) => m.join()).join('|'); if (mics.some((m) => m[0] === cur)) sel.value = cur; }
     const devs = [...this.devs.values()];
-    $('#devCount').textContent = `${devs.filter((d) => this.online(d)).length} 台在线`;
+    $('#devCount').textContent = `${devs.filter((d) => this.online(d)).length} 台在线 ${this.centreTxt()}`;
     const html = devs.map((d) => {
       const s = d.stats || {}, on = this.online(d), p = this.planOf(d);
       const ready = d.did === 'self' ? on && this.selfPlayer.running : on && s.synced && s.unlocked && !s.hidden;
@@ -4483,7 +4521,7 @@ const host = {
         <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><button class="typebtn" data-k="type" title="点一下更改类型（手机/平板/电脑）">${TYPE[d.type] || '❔'}</button><span class="name">${esc(d.name)}</span>${chips.join('')}</div>
         <div class="muted small">${net}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
         <div class="ctl"><span>音量</span><input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span>
-          ${this.settings.autoLevel ? `<span class="muted" title="自动平衡音量：${d.lvlSet ? '校准时在你的位置实际量到的' : '按离你的距离估算'}">自动</span><span class="muted">${(() => { const a = this.autoDb(d); return a > -0.05 ? '0 dB' : a.toFixed(1) + ' dB'; })()}${d.lvlSet ? ' ✓' : ''}</span>` : ''}
+          ${this.settings.autoLevel ? `<span class="muted" title="自动平衡音量：${d.lvlSet ? '校准时在你的位置实际量到的' : '按离你的距离估算'}">自动</span><span class="muted">${(() => { const a = this.autoDb(d) + this.centreDb(d); return a > -0.05 ? '0 dB' : a.toFixed(1) + ' dB'; })()}${d.lvlSet ? ' ✓' : ''}</span>` : ''}
           <span>微调</span><span><input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim"> ms</span>
           <span class="acts"><button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</span></div></div>`;
     }).join('');
@@ -4591,7 +4629,7 @@ const node = {
     // 设备身份存在这个浏览器里（重新加入还是同一台，位置和校准都记得）；sid 是“这一次打开的网页”。
     // 同一个浏览器开了两个分页：新的那个接手，旧的那个会收到“被取代”，自己停下来，不会两个互相抢
     this.did = store.get('sm2-did', null) || rid(8); store.set('sm2-did', this.did);
-    this.sid = rid(6); this.tx = 0; this.rxPong = 0; this.links = 0;
+    this.sid = rid(6); this.tx = 0; this.rxPong = 0; this.links = 0; this.type = deviceType();
     this.name = $('#nodeName').value.trim() || `${TYPE[deviceType()].slice(3)} ${String.fromCharCode(65 + Math.floor(Math.random() * 26))}`;
     store.set('sm2-name', this.name);
     // 这一下“点击”就把声音开启（手机浏览器规定一定要用户碰过才能出声）
@@ -4657,15 +4695,15 @@ const node = {
     if (!this.link.open) { if (now - this.connSince > 45000) this.restart('timeout'); return; } // 四条路同时在试，各自会重试：45 秒都不通才整个重来
     if (!this.welcomed) {
       if (now - this.lastHi > 400) this.sayHello();
-      if (now - this.openAt > 7000) this.restart('no-welcome');
+      if (now - this.openAt > prof(this.type).welcome) this.restart('no-welcome');
       return;
     }
     const every = this.clock.samples.length >= 8 ? 1000 : 150;
     if (now - (this.lastPingTx || 0) >= every) { this.lastPingTx = now; this.tx++; this.link.send({ t: 'ping', c: now }); }
-    if (now - this.lastRx > 5000) { this.linkMsg = '连接卡住了，重新连接中…'; this.restart('stall'); return; }
+    if (now - this.lastRx > prof(this.type).stall) { this.linkMsg = '连接卡住了，重新连接中…'; this.restart('stall'); return; }
     if (now - (this.lastStats || 0) >= 1000) { this.lastStats = now; this.sendStats(); }
   },
-  sayHello() { this.lastHi = performance.now(); this.link.send({ t: 'hello', did: this.did, sid: this.sid, name: this.name, type: deviceType(), ver: VER, build: BUILD, c: performance.now() }); },
+  sayHello() { this.lastHi = performance.now(); this.link.send({ t: 'hello', did: this.did, sid: this.sid, name: this.name, type: this.type, ver: VER, build: BUILD, c: performance.now() }); },
   // 手机画面上的连线纪录（最近 8 件事），出问题时看得到发生了什么
   log(ev) {
     const txt = { open: '通道打开', lost: '通道断了', connecting: '开始连线', 'no-host': '找不到房间', 'signal-error': '配对服务器连不上', welcome: '控制端回应了', 'no-welcome': '控制端没回应', stall: '连线卡住', timeout: '太久连不上', who: '控制端要求重新打招呼', replaced: '被另一个分页取代' }[ev] || ev;
