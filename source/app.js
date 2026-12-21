@@ -585,6 +585,8 @@ const host = {
         const [px, py] = pos(e), [x, y] = this.fromPx(px, py), v = this.view();
         this.drag.x = Math.max(v.cx - v.hw, Math.min(v.cx + v.hw, x)); this.drag.y = Math.max(v.cy - v.hh, Math.min(v.cy + v.hh, y));
         this.moved = true; this.draw();
+        // 拖的时候就即时套用：每 0.15 秒把新的音量、延迟送给各设备，边拖边听得到变化
+        if (performance.now() - (this.livePub || 0) > 150) { this.livePub = performance.now(); h.publish(); }
       });
       const end = () => { if (!this.drag) return; const d = this.drag; this.drag = null; this.cv.style.cursor = ''; if (this.moved) { h.moveLevel(d, this.dragDist); h.save(d); h.publish(); } h.select(d.did); };
       this.cv.addEventListener('pointerup', end); this.cv.addEventListener('pointercancel', end);
@@ -640,7 +642,10 @@ const host = {
         g.font = `${14 * D}px system-ui`; g.fillText(d.type === 'phone' ? '📱' : d.type === 'tablet' ? '📟' : '💻', x, y + 5 * D);
         g.fillStyle = '#fff'; g.font = `600 ${12.5 * D}px system-ui`; g.fillText(d.name, x, y - r - 7 * D);
         const dist = Math.hypot(d.x, d.y);
-        g.fillStyle = 'rgba(255,255,255,.5)'; g.font = `${11.5 * D}px system-ui`; g.fillText(desk ? `${Math.round(dist * 100)} cm` : `${r1(dist)} m`, x, y + r + 15 * D);
+        // 距离 + 这个位置算出来的自动音量（以你为中心：距离补偿 + 左右置中），拖的时候即时变化
+        const a = on && this.h.settings.autoLevel ? this.h.autoDb(d) + this.h.centreDb(d) : null;
+        const lv = a === null ? '' : ` · ${a > -0.05 ? '100%' : Math.round(10 ** (a / 20) * 100) + '%'}`;
+        g.fillStyle = 'rgba(255,255,255,.5)'; g.font = `${11.5 * D}px system-ui`; g.fillText((desk ? `${Math.round(dist * 100)} cm` : `${r1(dist)} m`) + lv, x, y + r + 15 * D);
       }
       $('#cvHint').textContent = desk ? '桌面模式：一格 10 公分 · 拖动设备到它在桌上的位置' : '房间模式：一格 1 米 · 拖动设备到它在房间里的位置';
     },
