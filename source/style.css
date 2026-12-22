@@ -78,10 +78,17 @@ input#nodeName { width: 100%; margin: 6px 0; }
 .lytitle { font-size: 22px; font-weight: 800; }
 .lylines { position: relative; flex: 1; overflow: auto; padding: 40vh 8vw; text-align: center; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
 .lylines::-webkit-scrollbar { display: none; }
-.ly { font-size: clamp(20px, 3.2vw, 38px); font-weight: 700; line-height: 1.35; padding: 10px 0; color: rgba(255,255,255,.28); cursor: pointer; transition: color .3s, transform .3s; }
-.ly:hover { color: rgba(255,255,255,.5); }
-.ly.past { color: rgba(255,255,255,.4); }
-.ly.on { transform: scale(1.06); background: linear-gradient(90deg, #fff var(--p, 0%), rgba(255,255,255,.45) var(--p, 0%)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.ly { font-size: clamp(20px, 3.2vw, 38px); font-weight: 700; line-height: 1.35; padding: 10px 0; cursor: pointer; opacity: .8; transition: opacity .6s ease, transform .5s cubic-bezier(.2,.7,.2,1); }
+.ly:hover { opacity: 1; }
+.ly.past { opacity: .42; }
+.ly.on { opacity: 1; transform: scale(1.06); }
+.wg { white-space: nowrap; }
+/* 一个字：渐层的左半是亮色、右半是暗色，移动 background-position 就像颜色从左边流过去；中间 45%→55% 是柔边 */
+.w { display: inline-block; white-space: pre; padding: .08em 0; color: transparent; -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(90deg, #fff 45%, rgba(255,255,255,.32) 55%); background-size: 222% 100%; background-repeat: no-repeat; background-position: var(--x, 100%) 0;
+  -webkit-background-clip: text; background-clip: text; }
+.w.up { transform: translateY(-.045em); }
+@media (prefers-reduced-motion: reduce) { .ly, .ly.on, .w.up { transform: none; } }
 .lystatus { font-size: 20px; color: var(--mut); }
 .lyfoot { display: flex; justify-content: center; gap: 10px; padding: 14px; flex-wrap: wrap; }
 /* 节点画面 */

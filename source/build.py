@@ -4,7 +4,7 @@ VEN = pathlib.Path(__file__).parent / 'vendor'
 import datetime
 BUILD = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%m-%d %H:%M')
 js = [f"const BUILD = '{BUILD}';"]
-for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'lyrics.js', 'app.js']:
+for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'lyricfmt.js', 'lyrics.js', 'app.js']:
     t = (src / f).read_text()
     t = re.sub(r'^import .*?;\s*$', '', t, flags=re.M)
     t = re.sub(r'^export ', '', t, flags=re.M)
@@ -15,7 +15,7 @@ def vendor(path):
     return t.replace('</script', '<\\/script')
 page = (src / 'page.html').read_text()
 page = page.replace('/*STYLE*/', (src / 'style.css').read_text())
-page = page.replace('/*VENDOR*/', '// PeerJS (MIT) + qrcode-generator (MIT)\n' + vendor(VEN / 'peerjs.min.js') + '\n' + vendor(VEN / 'qrcode.js'))
+page = page.replace('/*VENDOR*/', '// PeerJS (MIT) + qrcode-generator (MIT)\n' + vendor(VEN / 'peerjs.min.js') + '\n' + vendor(VEN / 'qrcode.js') + '\n// js-yaml (MIT)\n' + vendor(VEN / 'js-yaml.min.js'))
 page = page.replace('/*TRYSTERO*/', '// Trystero (MIT)\n' + vendor(VEN / 'trystero.min.js'))
 page = page.replace('/*SCRIPT*/', '\n'.join(js))
 out = pathlib.Path(__file__).parent.parent / 'index.html'  # 输出到网站根目录

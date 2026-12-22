@@ -719,7 +719,24 @@ const node = {
       g.fillText(ly.title ? `${ly.title}${ly.artist ? ' · ' + ly.artist : ''}` : this.name || 'SoundMesh', W / 2, 60);
       g.fillStyle = '#fff'; g.font = 'bold 56px system-ui, sans-serif';
       const main = ly.line || (ly.title ? '♪' : this.stage === 'play' ? '♪' : '等待播放…');
-      wrap(main, W - 80).forEach((s, k) => g.fillText(s, W / 2, H / 2 - 20 + k * 66));
+      if (ly.w?.length && this.clock.synced) {
+        // 逐字：用对好的时钟算出现在唱到哪里，每个字从左到右填亮（跟电脑同一个时间）
+        const q = ly.on ? ((this.clock.now() - ly.at) / 1000) * (ly.rate || 1) : 0;
+        const rows = [[]]; let x = 0;
+        for (const [s, a, b] of ly.w) { const ww = g.measureText(s).width; if (x + ww > W - 80 && x) { rows.push([]); x = 0; } rows[rows.length - 1].push([s, a, b, x, ww]); x += ww; }
+        const show = rows.slice(0, 3), y0 = H / 2 - 20 - (show.length > 2 ? 40 : 0);
+        g.textAlign = 'left';
+        show.forEach((row, k) => {
+          const last = row[row.length - 1], x0 = (W - last[3] - last[4]) / 2, y = y0 + k * 66;
+          for (const [s, a, b, xx, ww] of row) {
+            const f = Math.max(0, Math.min(1, (q - a) / Math.max(0.06, b - a)));
+            if (f <= 0 || f >= 1) g.fillStyle = f ? '#fff' : 'rgba(255,255,255,.35)';
+            else { const e = 0.1, gr = g.createLinearGradient(x0 + xx, 0, x0 + xx + ww, 0), m = f * (1 + 2 * e) - e; gr.addColorStop(Math.max(0, m - e), '#fff'); gr.addColorStop(Math.min(1, m + e), 'rgba(255,255,255,.35)'); g.fillStyle = gr; }
+            g.fillText(s, x0 + xx, y);
+          }
+        });
+        g.textAlign = 'center';
+      } else wrap(main, W - 80).forEach((s, k) => g.fillText(s, W / 2, H / 2 - 20 + k * 66));
       g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '34px system-ui, sans-serif';
       if (ly.next) g.fillText(wrap(ly.next, W - 120)[0], W / 2, H / 2 + 120);
       requestAnimationFrame(draw);
