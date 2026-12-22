@@ -480,3 +480,49 @@ export function findCodes({ rec, sr, startHost, inLat = 0 }, plans, lo, hi) {
     return { did: p.did, c: best[0], secondC, clarity: best[1] / med, unique: second / best[1], reps };
   });
 }
+
+// ================= 音量平衡：量每台设备在听众位实际有多大声 =================
+// 用的就是上面的“声音指纹”：每台设备放的内容一样大声、一样的频带（500–9000Hz，耳朵最敏感、决定“听起来多大声”的范围），
+// 走和音乐完全同一条路（含每台目前的音量设定），同一个麦克风录 → 彼此比较是准的（麦克风本身的偏差对每台都一样）。
+// 每次出声：从直达声开始算到指纹结束后 45ms（包含桌面、墙壁的早期反射，和耳朵感觉到的音量一致），
+// 只算 500–9000Hz 的能量，扣掉底噪；录音爆音（太近、太大声）的那次不采用。
+// found = findCodes 的结果（同顺序）。返回每台 { did, db, n, spread, clipped, snr }，db = 相对音量（dB，只有彼此比较有意义）
+export function measureLevels(mic, plans, found) {
+  let { rec } = mic; const { sr, startHost, inLat = 0 } = mic;
+  const len = Math.round(sr * (CODE_SEC + 0.045)), pre = Math.round(sr * 0.002);
+  let N = 1; while (N < len) N <<= 1;
+  const fft = new FFT(N), re = new Float64Array(N), im = new Float64Array(N);
+  // 两端 5ms 渐入渐出（减少低频噪声“漏”进频带），底噪和信号用同一个窗，扣的时候才一致
+  const win = new Float64Array(len), tp = Math.round(sr * 0.005);
+  for (let i = 0; i < len; i++) win[i] = i < tp ? 0.5 - 0.5 * Math.cos((Math.PI * i) / tp) : i >= len - tp ? 0.5 - 0.5 * Math.cos((Math.PI * (len - 1 - i)) / tp) : 1;
+  const k0 = Math.ceil((CODE_F0 * N) / sr), k1 = Math.min(N / 2 - 1, Math.floor((CODE_F1 * N) / sr));
+  const band = (a) => {
+    for (let i = 0; i < N; i++) { const j = a + i; re[i] = i < len && j >= 0 && j < rec.length ? rec[j] * win[i] : 0; im[i] = 0; }
+    fft.run(re, im, false);
+    let e = 0; for (let k = k0; k <= k1; k++) e += re[k] * re[k] + im[k] * im[k];
+    return e;
+  };
+  // 底噪：整段录音每隔半个窗量一次，取最安静的 10%（指纹只占录音的一小部分，最安静的那些一定是没人出声的时候）
+  const nz = []; for (let a = 0; a + len <= rec.length; a += len >> 1) nz.push(band(a));
+  nz.sort((x, y) => x - y);
+  const noise = nz.length ? nz[Math.floor(nz.length * 0.1)] : 0;
+  const toIdx = (t) => Math.round(((t - startHost + inLat * 1000) / 1000) * sr);
+  // 每台的指纹是用“峰值”统一大小的，实际能量各不相同：用指纹本身在同一个窗、同一个频带的能量当基准扣掉
+  const own = (idx) => { const c = makeCode(idx, sr), tmp = new Float32Array(len); tmp.set(c.subarray(0, len)); const r0 = rec; rec = tmp; const e = band(0); rec = r0; return 10 * Math.log10(e + 1e-20); };
+  return plans.map((p, i) => {
+    const f = found[i], vals = [], snrs = [], base = own(p.idx); let clipped = 0;
+    p.ts.forEach((ts, k) => {
+      const r = f && f.reps[k];
+      if (!r || r.val === null || r.ratio <= 4) return;
+      const a = toIdx(ts + r.val) - pre;
+      if (a < 0 || a + len > rec.length) return;
+      let pk = 0; for (let j = a; j < a + len; j++) { const v = Math.abs(rec[j]); if (v > pk) pk = v; }
+      if (pk > 0.97) { clipped++; return; }
+      const e = band(a), snr = 10 * Math.log10((e + 1e-20) / (noise + 1e-20));
+      if (snr < 12) return; // 太接近底噪：量不准
+      vals.push(10 * Math.log10(Math.max(e - noise, 1e-20)) - base); snrs.push(snr);
+    });
+    const db = median(vals);
+    return { did: p.did, db, n: vals.length, spread: vals.length > 1 ? Math.max(...vals) - Math.min(...vals) : null, clipped, snr: median(snrs) };
+  });
+}

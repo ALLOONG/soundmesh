@@ -77,6 +77,11 @@
         <select id="calMic" title="用哪个麦克风录音"></select>
         <button id="calBtn" class="primary">开始校准</button><button id="calUndo" class="ghost" hidden>撤销</button><button id="calReset" class="ghost small">清除校准</button>
       </div>
+      <div class="row">
+        <label class="small toggle"><input type="checkbox" id="autoLevel" /><span></span> 自动平衡音量</label>
+        <button id="lvlBtn" class="ghost small" title="不动延迟，只量音量（约 15–30 秒）">🔊 只平衡音量</button>
+      </div>
+      <div class="muted small">以你为中心：平常按画布上的距离调（离你近的调小），再让左右两边一样大声，声音像是从你正前方来。校准（或“只平衡音量”）时在你的位置实际量，连每台喇叭本身大小声的差别也一起补。设备的“音量”滑杆是你手动的偏好，会叠在上面。</div>
       <div id="calOut" class="small scroll"></div>
       <div class="diag"><button id="diagBtn" class="ghost small">📋 诊断资料（有问题时复制给我）</button><textarea id="diagOut" hidden rows="6" readonly></textarea></div>
     </section>
@@ -105,9 +110,9 @@
 
 <div id="qrBig" class="overlay" hidden><div class="qrcard"><div id="qrBigImg"></div><div class="code" id="qrBigCode"></div><div class="muted">用手机、平板扫这个二维码加入（点任何地方关闭）</div></div></div>
 <div id="lyricView" class="lyview" hidden>
-  <div class="lyhead"><div><div id="lyTitle" class="lytitle"></div><div id="lyArtist" class="muted"></div></div><div id="lyMode" class="chip"></div></div>
+  <div class="lyhead"><div><div id="lyTitle" class="lytitle"></div><div id="lyArtist" class="muted"></div></div><div class="lyright"><select id="lyLang" class="lylang" title="歌词翻译成哪种语言"></select><div id="lyMode" class="chip"></div></div></div>
   <div id="lyLines" class="lylines"></div>
-  <div class="lyfoot"><button id="lyEarlier" class="ghost">⏪ 歌词早一点</button><button id="lyLater" class="ghost">歌词晚一点 ⏩</button><button id="lyReload" class="ghost">🔄 重新找歌词</button><button id="lyImport" class="ghost">📄 导入歌词</button><input id="lyFile" type="file" accept=".lrc,.elrc,.ttml,.xml,.json,.yaml,.yml,.txt" hidden /><button id="lyClose">✕ 关闭</button></div>
+  <div class="lyfoot"><button id="lyEarlier" class="ghost">⏪ 歌词早一点</button><button id="lyFine" class="ghost small"></button><button id="lyLater" class="ghost">歌词晚一点 ⏩</button><button id="lyListen" class="ghost small" hidden title="找不到带时间的歌词时：听歌手唱到哪句就跳到哪句"></button><button id="lyReload" class="ghost">🔄 重新找歌词</button><button id="lyImport" class="ghost">📄 导入歌词</button><input id="lyFile" type="file" accept=".lrc,.elrc,.ttml,.xml,.json,.yaml,.yml,.txt" hidden /><button id="lyClose">✕ 关闭</button></div>
 </div>
 <div id="toast" hidden></div>
 <script>/*VENDOR*/</script>

@@ -13,8 +13,9 @@
 - **声音无损**：48kHz / 16 位，不压缩、不加任何音效或压限。两台设备的时钟快慢差，只在最安静的地方加减一个采样点，其余采样点原封不动。
 - **对得齐**：每个采样点都排在同一个时间播放，设备之间误差通常在 1 毫秒以内。
 - **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
+- **自动平衡音量**：平常按画布上离你的距离调整（近的调小、和最远那台一样大声）；校准或按「🔊 只平衡音量」时，在你的位置用麦克风实际量每台有多大声，连喇叭本身大小声的差别也补上。只会调小、不会放大，不影响音质；每台的「音量」滑杆是你手动的偏好，叠在上面。
 - **摆位置**：在画布上把设备拖到实际位置，可选“房间”或“桌面”两种比例；没校准时会按距离自动补偿。
-- **逐字卡拉 OK 歌词**：装了扩展，在 YouTube Music 放歌就会自动显示，平板、手机也同步逐字填色。先找真逐字歌词（[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)，CC0；以及 LRCLIB 的逐字版本），没有就用 LRCLIB 的逐句歌词并估计每个字的快慢，再没有就读 YouTube Music 的文字歌词估计整首（点正在唱的那句可以校正）。也可以自己导入 LRC、增强 LRC、TTML、JSON 歌词。
+- **逐字卡拉 OK 歌词**：装了扩展，在 YouTube Music 放歌就会自动显示，平板、手机也同步逐字填色。先找真逐字歌词（[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)，CC0；以及 LRCLIB 的逐字版本），没有就用 LRCLIB 的逐句歌词并估计每个字的快慢；也可以自己导入 LRC、增强 LRC、TTML、JSON；找不到就读取 YouTube Music 自己的歌词、按每句长短估计时间，再用电脑浏览器里免费的语音识别（Whisper，第一次用要下载模型）听歌手唱到哪句，自动跳到那一句（点一下正在唱的那句也可以校正）。歌词按你**实际听到**的时间显示：扣掉缓冲、每台设备的延迟和校准时量到的实际出声延迟（喇叭、蓝牙、距离），暂停时等缓冲里的声音放完才停。歌词不是你选的语言就逐句翻译（右上角选语言，预设简体中文）。
 
 ## 怎么用
 
@@ -61,8 +62,9 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 - **Lossless audio**: 48 kHz / 16-bit PCM with no compression, effects or limiting. Clock drift between devices is absorbed by adding or removing a single sample at the quietest point; every other sample is passed through untouched.
 - **Sample-accurate sync**: every sample is scheduled against a shared clock, so devices typically stay within 1 ms of each other.
 - **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
+- **Auto volume balance**: by default each device's level follows its distance from you on the canvas (nearer devices are turned down to match the farthest one). During calibration, or with "🔊 只平衡音量" (balance volume only), the microphone at your seat measures how loud each device really is, so differences between speakers are corrected too. It only ever turns devices down, never boosts, so quality is untouched; each device's volume slider is your manual preference on top.
 - **Placement canvas**: drag devices to where they really are, in a "room" or "desk" scale. Until you calibrate, delays are estimated from distance.
-- **Word-by-word karaoke lyrics**: with the extension installed, play a song in YouTube Music and lyrics fill in word by word, on the host and on every phone and tablet. True word timing comes from [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (CC0) and LRCLIB's word-synced entries; otherwise LRCLIB's line-synced lyrics are used with estimated word timing, then YouTube Music's plain lyrics (click the line being sung to correct it). You can also import LRC, enhanced LRC, TTML or JSON files.
+- **Word-by-word karaoke lyrics**: with the extension installed, play a song in YouTube Music and lyrics fill in word by word, on the host and every device. True word timing comes from [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (CC0) and LRCLIB's word-synced entries, then LRCLIB's line-synced lyrics with estimated word timing; you can also import LRC, enhanced LRC, TTML or JSON; if none exist, YouTube Music's own lyrics are read and timed by line length, then a free in-browser speech recognizer (Whisper, downloaded once) listens to which line is being sung and snaps the lyrics to it (clicking the sung line also corrects it). Lyrics follow what you actually hear: buffer, per-device delay and each speaker's real output latency measured during calibration are subtracted. Lines in another language are translated (choose the language at the top right; default Simplified Chinese).
 
 ## How to use
 
