@@ -15,7 +15,7 @@
 - **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
 - **自动平衡音量**：平常按画布上离你的距离调整（近的调小、和最远那台一样大声）；校准或按「🔊 只平衡音量」时，在你的位置用麦克风实际量每台有多大声，连喇叭本身大小声的差别也补上。只会调小、不会放大，不影响音质；每台的「音量」滑杆是你手动的偏好，叠在上面。
 - **摆位置**：在画布上把设备拖到实际位置，可选“房间”或“桌面”两种比例；没校准时会按距离自动补偿。
-- **逐字卡拉 OK 歌词**：装了扩展，在 YouTube Music 放歌就会自动显示，平板、手机也同步逐字填色。先找真逐字歌词（[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)，CC0；以及 LRCLIB 的逐字版本），没有就用 LRCLIB 的逐句歌词并估计每个字的快慢；也可以自己导入 LRC、增强 LRC、TTML、JSON；找不到就读取 YouTube Music 自己的歌词、按每句长短估计时间，再用电脑浏览器里免费的语音识别（Whisper，第一次用要下载模型）听歌手唱到哪句，自动跳到那一句（点一下正在唱的那句也可以校正）。歌词按你**实际听到**的时间显示：扣掉缓冲、每台设备的延迟和校准时量到的实际出声延迟（喇叭、蓝牙、距离），暂停时等缓冲里的声音放完才停。歌词不是你选的语言就逐句翻译（右上角选语言，预设简体中文）。
+- **逐字卡拉 OK 歌词**：装了扩展，在 YouTube Music 放歌就会自动显示，平板、手机也同步逐字填色。先找真逐字歌词（[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)，CC0；以及 LRCLIB 的逐字版本），拿 LRCLIB 的逐句歌词核对版本、自动补正片头长短；没有逐字时间就用逐行高亮；画面是黑胶唱盘（封面、唱臂、波形、进度条，扩展 1.5 版可直接切歌），手机、平板按「🎤 打开歌词唱盘」也有；按 D 或网址加 `?lydebug` 看同步调试数据；也可以自己导入 LRC、增强 LRC、TTML、JSON；找不到就读取 YouTube Music 自己的歌词、按每句长短估计时间，再用电脑浏览器里免费的语音识别（Whisper，第一次用要下载模型）听歌手唱到哪句，自动跳到那一句（点一下正在唱的那句也可以校正）。歌词按你**实际听到**的时间显示：扣掉缓冲、每台设备的延迟和校准时量到的实际出声延迟（喇叭、蓝牙、距离），暂停时等缓冲里的声音放完才停。歌词不是你选的语言就逐句翻译（右上角选语言，预设简体中文）。
 
 ## 怎么用
 
@@ -37,7 +37,7 @@
 | 位置 | 内容 |
 |---|---|
 | `index.html` | 网站本体（由 `source/` 自动生成的单一文件） |
-| `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`lyricfmt.js` 歌词格式、`lyrics.js` 歌词、`app.js` 界面 |
+| `source/` | 源代码：`net.js` 连接、`player.js` 播放、`capture.js` 抓声音、`calib.js` 校准、`lyricfmt.js` 歌词格式、`stage.js` 歌词唱盘画面、`lyrics.js` 歌词、`app.js` 界面 |
 | `extension/` | Chrome 扩展（送分页声音不出现提示条、读取 YouTube Music 正在放的歌和歌词、视频画面延后） |
 | `android/` | 安卓 App 外壳（打开网站）；旧版的“手机当控制端”功能还没搬到第 3 版 |
 
@@ -64,7 +64,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 - **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
 - **Auto volume balance**: by default each device's level follows its distance from you on the canvas (nearer devices are turned down to match the farthest one). During calibration, or with "🔊 只平衡音量" (balance volume only), the microphone at your seat measures how loud each device really is, so differences between speakers are corrected too. It only ever turns devices down, never boosts, so quality is untouched; each device's volume slider is your manual preference on top.
 - **Placement canvas**: drag devices to where they really are, in a "room" or "desk" scale. Until you calibrate, delays are estimated from distance.
-- **Word-by-word karaoke lyrics**: with the extension installed, play a song in YouTube Music and lyrics fill in word by word, on the host and every device. True word timing comes from [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (CC0) and LRCLIB's word-synced entries, then LRCLIB's line-synced lyrics with estimated word timing; you can also import LRC, enhanced LRC, TTML or JSON; if none exist, YouTube Music's own lyrics are read and timed by line length, then a free in-browser speech recognizer (Whisper, downloaded once) listens to which line is being sung and snaps the lyrics to it (clicking the sung line also corrects it). Lyrics follow what you actually hear: buffer, per-device delay and each speaker's real output latency measured during calibration are subtracted. Lines in another language are translated (choose the language at the top right; default Simplified Chinese).
+- **Word-by-word karaoke lyrics**: with the extension installed, play a song in YouTube Music and lyrics fill in word by word, on the host and every device. True word timing comes from [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (CC0) and LRCLIB's word-synced entries, checked against LRCLIB's line-synced lyrics to correct for different intros; songs without word timing fall back to line highlighting; shown on a turntable stage (cover, tonearm, waveform, seek bar, and track controls with extension 1.5) on the host and devices; press D or add `?lydebug` for sync debug output; you can also import LRC, enhanced LRC, TTML or JSON; if none exist, YouTube Music's own lyrics are read and timed by line length, then a free in-browser speech recognizer (Whisper, downloaded once) listens to which line is being sung and snaps the lyrics to it (clicking the sung line also corrects it). Lyrics follow what you actually hear: buffer, per-device delay and each speaker's real output latency measured during calibration are subtracted. Lines in another language are translated (choose the language at the top right; default Simplified Chinese).
 
 ## How to use
 
@@ -86,7 +86,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 | Path | Contents |
 |---|---|
 | `index.html` | The app (a single file generated from `source/`) |
-| `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `lyricfmt.js` lyric formats, `lyrics.js` lyrics, `app.js` UI |
+| `source/` | Source code: `net.js` connection, `player.js` playback, `capture.js` audio capture, `calib.js` calibration, `lyricfmt.js` lyric formats, `stage.js` turntable lyric view, `lyrics.js` lyrics, `app.js` UI |
 | `extension/` | Chrome extension (no sharing bar, reads YouTube Music's current song and lyrics, delayed video picture) |
 | `android/` | Android app shell (opens the site); the old phone-as-host feature has not been ported to version 3 |
 

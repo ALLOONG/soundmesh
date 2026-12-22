@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SoundMesh 扩展",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "送分页声音给 SoundMesh（没有共享提示条）、读取 YouTube Music 正在放的歌给 SoundMesh 显示滚动歌词、在影片网站把画面延后和声音对齐。",
   "permissions": [
     "storage",

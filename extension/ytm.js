@@ -1,4 +1,6 @@
-// 在 YouTube Music 里运行：每 0.25 秒回报“现在放哪首歌、放到第几秒”；
+// 在 YouTube Music 里运行：回报“现在放哪首歌、放到第几秒、封面”。平常每 0.25 秒一次，
+// 拖动、暂停、倍速、卡住缓冲时“马上”回报（分页在后台时浏览器会把定时器放慢到 1 秒一次，事件不会）；
+// SoundMesh 按上一首、下一首、播放、暂停、拖进度时照做；
 // SoundMesh 要的时候，打开“歌词”分页把 YouTube Music 自己的歌词抄下来（之后切回原本的分页）。
 (() => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9,15 +11,30 @@
     const title = md?.title || text('ytmusic-player-bar .title');
     if (!v || !title) return null;
     const artist = md?.artist || text('ytmusic-player-bar .byline a') || text('ytmusic-player-bar .byline').split('•')[0].trim();
-    return { title, artist, album: md?.album || '', pos: v.currentTime, dur: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused, rate: v.playbackRate || 1, t: Date.now() };
+    const art = (md?.artwork || []).slice(-1)[0]?.src || document.querySelector('ytmusic-player-bar img')?.src || '';
+    const cover = art.replace(/=w\d+-h\d+[^/]*$/, '=w544-h544-l90-rj'); // 要大一点的封面
+    return { title, artist, cover: /^https:/.test(cover) ? cover : '', album: md?.album || '', pos: v.currentTime, dur: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused || v.seeking || v.readyState < 3, rate: v.playbackRate || 1, t: Date.now() };
   }
   let last = '';
-  setInterval(() => {
+  function report(force) {
     const n = now(); if (!n) return;
-    const sig = `${n.title}|${n.artist}|${Math.round(n.pos * 4)}|${n.paused}`;
-    if (sig === last) return; last = sig;
+    const sig = `${n.title}|${n.artist}|${n.cover}|${Math.round(n.pos * 4)}|${n.paused}|${n.rate}`;
+    if (sig === last && !force) return; last = sig;
     try { chrome.storage.local.set({ smNow: n }); } catch {}
-  }, 250);
+  }
+  setInterval(() => report(), 250);
+  for (const ev of ['seeking', 'seeked', 'play', 'playing', 'pause', 'waiting', 'ratechange', 'loadedmetadata', 'timeupdate']) document.addEventListener(ev, (e) => { if (e.target?.tagName === 'VIDEO') report(ev !== 'timeupdate'); }, true);
+  document.addEventListener('visibilitychange', () => report(true));
+
+  function control(cmd, val) {
+    const v = document.querySelector('video'), hit = (sel) => document.querySelector(sel)?.click();
+    if (cmd === 'next') hit('ytmusic-player-bar .next-button');
+    else if (cmd === 'prev') hit('ytmusic-player-bar .previous-button');
+    else if (!v) return;
+    else if (cmd === 'play') v.play().catch(() => hit('#play-pause-button'));
+    else if (cmd === 'pause') v.pause();
+    else if (cmd === 'seek' && Number.isFinite(val)) v.currentTime = Math.max(0, Math.min(val, (v.duration || val) - 0.5));
+  }
 
   let busy = false;
   async function scrape(key) {
@@ -41,5 +58,5 @@
     if (before && before !== lyricTab) before.click();
     done(null, 'none');
   }
-  chrome.storage.onChanged.addListener((ch) => { const c = ch.smCmd?.newValue; if (c?.scrape && Date.now() - c.t < 5000) scrape(c.scrape); });
+  chrome.storage.onChanged.addListener((ch) => { const c = ch.smCmd?.newValue; if (!c || Date.now() - c.t > 5000) return; if (c.scrape) scrape(c.scrape); else if (c.ctl) control(c.ctl, c.val); });
 })();

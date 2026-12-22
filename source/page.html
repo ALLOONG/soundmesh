@@ -99,6 +99,7 @@
   <div id="nodeMain" hidden>
     <h2 id="nodeTitle"></h2>
     <div id="visWrap" class="viswrap"><video id="visVideo" playsinline muted autoplay></video><button id="visFull" class="visfull">⛶ 全屏</button></div>
+    <button id="lyStage" class="primary big">🎤 打开歌词唱盘</button>
     <div id="steps" class="card"></div>
     <button id="tapToFix" class="primary big" hidden>👆 点这里开启声音</button>
     <div id="nodeInfo" class="muted small"></div>
@@ -109,10 +110,29 @@
 </section>
 
 <div id="qrBig" class="overlay" hidden><div class="qrcard"><div id="qrBigImg"></div><div class="code" id="qrBigCode"></div><div class="muted">用手机、平板扫这个二维码加入（点任何地方关闭）</div></div></div>
-<div id="lyricView" class="lyview" hidden>
-  <div class="lyhead"><div><div id="lyTitle" class="lytitle"></div><div id="lyArtist" class="muted"></div></div><div class="lyright"><select id="lyLang" class="lylang" title="歌词翻译成哪种语言"></select><div id="lyMode" class="chip"></div></div></div>
-  <div id="lyLines" class="lylines"></div>
-  <div class="lyfoot"><button id="lyEarlier" class="ghost">⏪ 歌词早一点</button><button id="lyFine" class="ghost small"></button><button id="lyLater" class="ghost">歌词晚一点 ⏩</button><button id="lyListen" class="ghost small" hidden title="找不到带时间的歌词时：听歌手唱到哪句就跳到哪句"></button><button id="lyReload" class="ghost">🔄 重新找歌词</button><button id="lyImport" class="ghost">📄 导入歌词</button><input id="lyFile" type="file" accept=".lrc,.elrc,.ttml,.xml,.json,.yaml,.yml,.txt" hidden /><button id="lyClose">✕ 关闭</button></div>
+<div id="lyricView" class="lyview nocover" hidden>
+  <canvas id="lyBg" class="lybg" width="160" height="100"></canvas><div class="lywater"><canvas id="lyBg2" width="160" height="60"></canvas><i></i></div><div class="lyshade"></div>
+  <div class="lyhead"><div class="lynames"><div id="lyTitle" class="lytitle"></div><div id="lyArtist" class="lyartist"></div></div><div class="lyright"><button id="lyClose" class="ghost small">✕ 关闭</button><select id="lyLang" class="lylang hostonly" title="歌词翻译成哪种语言"></select><div id="lyMode" class="chip"></div></div></div>
+  <div class="lybody">
+    <div class="lycol"><div id="lyLines" class="lylines"></div><div id="lyMirror" class="lymirror" aria-hidden="true"></div></div>
+    <div class="deck">
+      <div class="platter">
+        <div class="disc"><div class="dlabel"></div></div><div class="sheen"></div>
+        <div class="disc dmirror" aria-hidden="true"><div class="dlabel"></div></div>
+        <svg class="arm" viewBox="0 0 100 220" aria-hidden="true"><defs><linearGradient id="armG" x1="0" x2="1"><stop offset="0" stop-color="#8d8d97"/><stop offset=".5" stop-color="#f4f4f8"/><stop offset="1" stop-color="#7b7b86"/></linearGradient></defs>
+          <circle cx="70" cy="30" r="19" fill="#23232b" stroke="#50505c" stroke-width="2"/><rect x="63" y="2" width="14" height="16" rx="4" fill="#4a4a55"/>
+          <path d="M70 30 L70 130 Q70 146 60 158 L42 182" fill="none" stroke="url(#armG)" stroke-width="5" stroke-linecap="round"/>
+          <rect x="-8" y="-13" width="16" height="28" rx="4" fill="#d9d9e2" transform="translate(39 187) rotate(38)"/><circle cx="70" cy="30" r="8" fill="url(#armG)"/></svg>
+      </div>
+      <div class="dkpanel">
+        <canvas id="dkWave" class="dkwave"></canvas>
+        <div class="dktime"><span id="dkNow">0:00</span><input id="dkBar" type="range" min="0" max="1000" value="0" aria-label="播放进度" /><span id="dkDur">0:00</span></div>
+        <div class="dkbtns"><button id="dkPrev" title="上一首" aria-label="上一首">⏮</button><button id="dkPlay" class="dkplay" title="播放" aria-label="播放或暂停">▶</button><button id="dkNext" title="下一首" aria-label="下一首">⏭</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="lyfoot hostonly"><button id="lyEarlier" class="ghost small">⏪ 早一点</button><button id="lyFine" class="ghost small"></button><button id="lyLater" class="ghost small">晚一点 ⏩</button><button id="lyListen" class="ghost small" hidden title="找不到带时间的歌词时：听歌手唱到哪句就跳到哪句"></button><button id="lyReload" class="ghost small">🔄 重新找歌词</button><button id="lyImport" class="ghost small">📄 导入歌词</button><input id="lyFile" type="file" accept=".lrc,.elrc,.ttml,.xml,.json,.yaml,.yml,.txt" hidden /></div>
+  <pre id="lyDebug" class="lydebug" hidden></pre>
 </div>
 <div id="toast" hidden></div>
 <script>/*VENDOR*/</script>

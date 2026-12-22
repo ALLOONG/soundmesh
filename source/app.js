@@ -5,6 +5,7 @@ import { Player } from './player.js';
 import { Capture } from './capture.js';
 import { MicRecorder, makeCode, findCodes, toRate, median, measureLevels } from './calib.js';
 import { lyrics } from './lyrics.js';
+import { stage } from './stage.js';
 
 const VER = 3;
 const $ = (s) => document.querySelector(s);
@@ -124,7 +125,8 @@ const host = {
       c.did = d.did; c.sid = m.sid; d.sid = m.sid; d.build = m.build; d.lastPing = hostNow(); d.via = c.via;
       this.link.send(c, { t: 'welcome', ver: VER, build: BUILD, c: m.c, s: hostNow() });
       this.sendPlan(d);
-      if (this.lyNow) this.link.send(c, { t: 'lyric', ...this.lyNow });
+      if (this.lySong) this.link.send(c, { t: 'song', ...this.lySong });
+      if (this.lyTime) this.link.send(c, { t: 'time', ...this.lyTime });
       if (old !== c) this.render();
       return;
     }
@@ -143,6 +145,7 @@ const host = {
       d.stats = m.s || {}; d.statsAt = Date.now();
       if (Number.isFinite(prevLate) && d.stats.late > prevLate + 2 && !this.calibrating && Date.now() - (this.calEndAt || 0) > 5000) this.lateAt = Date.now(), this.raiseLd(`${d.name} 的声音来不及播`);
     } else if (m.t === 'micReady' || m.t === 'micErr' || m.t === 'recDone') { (this.waiters ||= {})[d.did]?.(m); }
+    else if (m.t === 'ctl') { if (['prev', 'next', 'play', 'pause', 'seek'].includes(m.cmd)) lyrics.ctl(m.cmd, Number(m.val) || 0); }
     else if (m.t === 'rename') { d.name = String(m.name || '').slice(0, 24); this.save(d); this.render(); }
   },
   onBin(c, { hdr, payload }) {
@@ -217,7 +220,9 @@ const host = {
     return median(act.map((d) => this.ld + this.planOf(d).D + this.extraLat(d)));
   },
   // 歌词/歌名送给所有设备（平板、手机的播放画面会显示）
-  shareLyric(o) { this.lyNow = o; for (const d of this.devs.values()) if (d.client) this.link.send(d.client, { t: 'lyric', ...o }); },
+shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
+  shareTime(o) { this.lyTime = o; this.tellAll({ t: 'time', ...o }); },
+  tellAll(m) { for (const d of this.devs.values()) if (d.client) this.link.send(d.client, m); },
   sendPlan(d) {
     const p = this.planOf(d);
     if (d.did === 'self') this.selfPlayer.setPlan(p);
@@ -239,6 +244,7 @@ const host = {
     const lag = hostNow() - (ts + 20);
     if (Date.now() - (this.calEndAt || 0) > 3000) this.lagMax = Math.max(this.lagMax, lag);
     if (this.calGen) return; // 校准中：由校准串流接管
+    lyrics.level(ts, L);
     lyrics.feed(ts, L, R); // 歌词“听歌对位置”：只复制一份去听，不改声音
     const pair = [L, R];
     this.dispatch(ts, () => pair);
@@ -694,7 +700,7 @@ const node = {
     try { await this.player.unlock(); } catch {}
     $('#joinBox').hidden = true; $('#nodeMain').hidden = false; $('#nodeTitle').textContent = this.name;
     window.smNode = this;
-    this.visual();
+    this.visual(); this.lyricStage();
     $('#awakeChk').checked = store.get('sm2-awake', true) !== false;
     $('#awakeChk').onchange = (e) => { store.set('sm2-awake', e.target.checked); this.keepAwake().then(() => this.render()); };
     this.keepAwake();
@@ -783,7 +789,8 @@ const node = {
     else if (m.t === 'who') { this.welcomed = false; this.openAt = performance.now(); this.log('who'); }
     else if (m.t === 'replaced') { this.replaced = true; this.log('replaced'); this.link.stop(); this.render(); }
     else if (m.t === 'plan') this.player.setPlan(m);
-    else if (m.t === 'lyric') this.lyric = m;
+    else if (m.t === 'song') this.onSong(m);
+    else if (m.t === 'time') this.songTime = m;
     else if (m.t === 'beep') { this.player.unlock().catch(() => {}); beep(this.player.ctx); }
     else if (m.t === 'wake') { this.player.ctx.resume().catch(() => {}); this.keepAwake(); this.sendStats(); setTimeout(() => this.sendStats(), 600); }
     else if (m.t === 'micPrep') (async () => {
@@ -838,6 +845,38 @@ const node = {
       this.visVideo?.play().catch(() => {});
     }
   },
+  // ---------- 歌词 ----------
+  onSong(m) {
+    const L = (m.lines || []).map(([t, end, show, text, w]) => ({ t, end, show, text, real: !!w, words: w ? w.map(([t, end, text, sp]) => ({ t, end, text, sp: !!sp })) : null }));
+    this.song = { ...m, lines: L };
+    stage.setSong(m); stage.setLines(L, m.tr, true); $('#lyMode').textContent = m.mode || '';
+  },
+  // 这首歌“现在听到第几秒”：控制端给一个对照点，用对好的时钟往前推
+  songPos() { const s = this.songTime; if (!s || !this.clock.synced) return null; return s.p + (s.on ? ((this.clock.now() - s.at) / 1000) * (s.rate || 1) : 0); },
+  lyricNow() {
+    const s = this.song, p = this.songPos(); if (!s) return {};
+    if (p === null || !s.lines.length) return { title: s.title, artist: s.artist };
+    let i = -1; for (let k = 0; k < s.lines.length; k++) { if (s.lines[k].show <= p) i = k; else break; }
+    const l = s.lines[i];
+    return { title: s.title, artist: s.artist, line: l ? l.text || '♪' : '', tr: s.tr?.[i] || '', next: s.lines[i + 1]?.text || '', w: l?.words?.map((w) => [w.text + (w.sp ? ' ' : ''), w.t, w.end]), q: p };
+  },
+  lyricStage() {
+    const env = [], buf = this.an ? new Float32Array(this.an.fftSize) : null;
+    if (buf) setInterval(() => { if ($('#lyricView').hidden) return; this.an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); env.push(m); if (env.length > 48) env.shift(); }, 40);
+    stage.init({
+      clock: () => { const t = this.songPos(); return t === null ? null : { t, playing: !!this.songTime.on, rate: this.songTime.rate || 1 }; },
+      song: () => this.songTime && { dur: this.songTime.dur, pos: (this.songPos() ?? 0) - (this.songTime.off || 0) },
+      ctl: (cmd, val) => this.link.send({ t: 'ctl', cmd, val }), canCtl: () => !!this.songTime?.can,
+      noCtl: () => toast('电脑上的 SoundMesh 扩展要 1.5 版以上，才能从这里切歌'),
+      bars: (n) => { const o = new Float32Array(n); env.forEach((v, k) => { o[n - env.length + k] = v; }); return o; },
+      empty: () => this.song?.status || '电脑在 YouTube Music 放歌就会显示歌词',
+      info: () => ({ 设备: this.name, 往返: `${this.clock.rtt === null ? '-' : Math.round(this.clock.rtt)} ms` }),
+    });
+    $('#lyricView').classList.add('node');
+    $('#lyStage').onclick = () => { stage.open(true); const el = document.documentElement; if (innerWidth < 1100) el.requestFullscreen?.().catch(() => {}); this.keepAwake(); };
+    $('#lyClose').onclick = () => { stage.open(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+    stage.setSong({ title: this.name, artist: '等待播放…' }); stage.setLines([], null, true);
+  },
   // 播放画面：会动的声音波形＋歌名＋歌词，画在 canvas 上，再变成一段“正在播放的影片”显示出来。
   // 平板、手机看到画面上一直在播影片，就比较不会自动熄屏；全屏时更有效。
   visual() {
@@ -856,7 +895,7 @@ const node = {
         const v = (bins[Math.floor(k * 1.6) + 1] || 0) / 255, bh = Math.max(4, v * H * 0.45);
         g.fillStyle = `hsla(${(h + k * 4) % 360},80%,65%,0.55)`; g.fillRect(k * bw + 2, H - bh, bw - 4, bh);
       }
-      const ly = this.lyric || {};
+      const ly = this.lyricNow();
       g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '28px system-ui, sans-serif';
       g.fillText(ly.title ? `${ly.title}${ly.artist ? ' · ' + ly.artist : ''}` : this.name || 'SoundMesh', W / 2, 60);
       g.fillStyle = '#fff'; g.font = 'bold 56px system-ui, sans-serif';
@@ -864,7 +903,7 @@ const node = {
       let y = 0;
       if (ly.w?.length && this.clock.synced) {
         // 逐字：用对好的时钟算出现在唱到哪里，每个字从左到右填亮（跟电脑同一个时间）
-        const q = ly.on ? ((this.clock.now() - ly.at) / 1000) * (ly.rate || 1) : 0;
+        const q = ly.q;
         const rows = [[]]; let x = 0;
         for (const [s, a, b] of ly.w) { const ww = g.measureText(s).width; if (x + ww > W - 80 && x) { rows.push([]); x = 0; } rows[rows.length - 1].push([s, a, b, x, ww]); x += ww; }
         const show = rows.slice(0, 3), y0 = H / 2 - 20 - (show.length > 2 ? 40 : 0);

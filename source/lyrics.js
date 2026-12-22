@@ -6,6 +6,7 @@
 // （电脑抓声音 → 缓冲 → 每台设备的延迟 → 喇叭/蓝牙实际出声 → 传到你耳朵）。歌词用“你听到的”那一秒，
 // 每台的实际出声延迟用校准时量到的（host.heardDelay）。暂停时缓冲里的声音还会继续放完，歌词也跟着放完再停。
 // 翻译：歌词不是你选的语言就逐句翻译（Google 翻译的免费服务，只送歌词文字；连不上就改用 Chrome 内建的离线翻译）。
+import { stage } from './stage.js';
 import { parseLrc, parseTtml, parseLyricsfile, parseAny, fillWords } from './lyricfmt.js';
 const LRCLIB = 'https://lrclib.net/api';
 const HDR = { 'Lrclib-Client': 'SoundMesh/3 (https://github.com/ALLOONG/soundmesh)' };
@@ -136,6 +137,23 @@ export function estimateTimes(text, dur) {
   return out;
 }
 
+// 核对版本：歌词库的逐字歌词不写“是哪个版本”，YouTube Music 放的可能是片头长短不同的 MV。
+// 拿长度吻合的 LRCLIB 逐句歌词当尺：同一句歌词在两边差几秒？大家都差一样多＝只是片头不同，整首平移；差得乱七八糟＝不是同一个版本
+export function checkVersion(words, ref) {
+  const R = ref.map((l) => [l.t, normTxt(l.text)]).filter((x) => x[1].length >= 3), ds = [];
+  let n = 0;
+  for (const l of words) {
+    const t = normTxt(l.text); if (t.length < 3) continue;
+    const m = R.filter((r) => r[1] === t || (Math.min(r[1].length, t.length) >= 5 && (r[1].includes(t) || t.includes(r[1]) || similar(r[1], t) > 0.8)));
+    if (m.length) { n++; for (const r of m) ds.push(r[0] - l.t); }
+  }
+  if (n < 4) return { ok: R.length >= 6 && words.length >= 6 ? false : null, n, agree: 0 }; // 两边都有很多句却对不到＝不是同一首
+  let best = []; for (const d of ds) { const g = ds.filter((x) => Math.abs(x - d) <= 0.5); if (g.length > best.length) best = g; }
+  const shift = median(best);
+  return { ok: best.length >= Math.max(3, n * 0.5), shift: Math.abs(shift) > 0.4 ? shift : 0, n, agree: best.length }; // 0.4 秒内是两边标得不一样细，相信逐字的
+}
+const shiftLines = (L, d) => { if (d) for (const l of L) { l.t += d; if (Number.isFinite(l.end)) l.end += d; for (const w of l.words || []) { w.t += d; w.end += d; } } return L; };
+
 export const lyrics = {
   init(host) {
     this.host = host; this.now = null; this.key = ''; this.lines = []; this.mode = null; this.status = ''; this.offset = 0; this.anchors = new Map(); this.userAnch = new Set(); this.asrHits = 0;
@@ -157,18 +175,38 @@ export const lyrics = {
     sel.innerHTML = LANGS.map(([v, t]) => `<option value="${v}">🌐 ${t}</option>`).join('');
     sel.value = this.lang();
     sel.onchange = () => { store.set('sm3-ly-lang', sel.value); this.translate(); };
-    $('#lyFine').onclick = () => { store.set('sm3-ly-fine', 0); this.cur = -2; this.tick(true); this.showFine(); };
+    $('#lyFine').onclick = () => { store.set('sm3-ly-fine', 0); stage.resync(); this.tick(); this.showFine(); };
     try { localStorage.removeItem('sm2-ly-bias'); } catch {} // 旧版“学起来”的偏移：可能是点歌词不小心学到的，不再用
     $('#lyListen').onclick = () => { store.set('sm3-ly-listen', !this.listenOn()); this.asrNote = ''; this.showFine(); this.showMode(); };
-    $('#lyLines').addEventListener('click', (e) => { const el = e.target.closest('[data-i]'); if (el) this.tapLine(Number(el.dataset.i)); });
     setInterval(() => this.tick(), 250);
-    const loop = () => { if (!$('#lyricView').hidden) this.tick(); requestAnimationFrame(loop); };
-    requestAnimationFrame(loop);
+    stage.init({
+      clock: () => this.now && { t: this.pos(), playing: this.playing(), rate: this.now.rate || 1 },
+      song: () => this.now && { dur: this.now.dur, pos: this.pos() - this.offset - (this.mode === 'synced' ? this.fine() : 0) },
+      ctl: (cmd, val) => this.ctl(cmd, val), canCtl: () => this.canCtl(),
+      noCtl: () => toast('要把 SoundMesh 扩展更新到 1.5 版，才能在这里切歌、暂停'),
+      bars: (n) => this.bars(n), tap: (i) => this.tapLine(i),
+      empty: () => this.status || (this.now ? '' : document.documentElement.dataset.smExt ? '放一首歌就会自动显示歌词' : '需要 SoundMesh 扩展'),
+      info: () => ({ 来源: `${this.src || '-'}`, currentTime: this.now ? `${this.now.pos.toFixed(3)}s（${Date.now() - this.now.t} ms 前）` : '-', 扣掉延迟: `${Math.round(this.delay())} ms`, offset: `${(this.offset + this.fine()).toFixed(2)}s`, 扩展: document.documentElement.dataset.smExt || '没装' }),
+    });
+    window.smLyrics = this;
     this.renderAll();
   },
-  open(on) { document.querySelector('#lyricView').hidden = !on; if (on) { this.cur = -2; this.tick(true); } },
+  open(on) { stage.open(on); },
+  // 暂停后缓冲里的声音还会放完，歌词也跟着走完才停；超过 5 秒没收到进度（分页关了）就当作停住
+  playing() { const n = this.now; if (!n) return false; const age = Date.now() - n.t; return n.paused ? age < this.delay() : age < 5000; },
+  canCtl() { return parseFloat(document.documentElement.dataset.smExt || 0) >= 1.5 && !!this.now; },
+  ctl(cmd, val) { if (this.canCtl()) window.postMessage({ __soundmesh: 'playerCtl', cmd, val }, location.origin); },
+  // 声音的大小（每 20ms 一格），画波形用：显示“你现在听到的”那一段，不是电脑刚抓到的
+  level(ts, L) { let m = 0; for (let i = 0; i < L.length; i += 8) m = Math.max(m, Math.abs(L[i])); (this.env ||= []).push([ts, m]); if (this.env.length > 200) this.env.shift(); },
+  bars(n) {
+    if (!this.host.cap?.running || !this.env?.length) return null;
+    const end = performance.now() - this.delay(), out = new Float32Array(n);
+    for (const [ts, v] of this.env) { const k = n - 1 - Math.floor((end - ts) / 40); if (k >= 0 && k < n) out[k] = Math.max(out[k], v); }
+    return out;
+  },
   onNow(n) {
-    this.now = n;
+    const old = this.now; this.now = n;
+    if (!old || old.title !== n.title || old.artist !== n.artist || old.cover !== n.cover) { stage.setSong(n); this.songSig = null; }
     const key = `${cleanTitle(n.title).toLowerCase()}|${firstArtist(n.artist).toLowerCase()}`;
     if (key !== this.key && n.title) { this.key = key; this.load(n, key); }
   },
@@ -177,14 +215,14 @@ export const lyrics = {
   fine() { return store.get('sm3-ly-fine', 0); },
   showMode() {
     const lag = Math.round(this.delay()), est = this.mode === 'estimated';
-    document.querySelector('#lyMode').textContent = [this.mode === 'synced' ? `${this.wordly ? '✨ 逐字同步' : '逐句同步（字的快慢是估计的）'} · ${this.src}` : est ? '没有带时间的歌词：估计时间 · 点正在唱的那一句可以校正' : '', this.mode && lag ? `已对齐你听到的声音（晚 ${(lag / 1000).toFixed(2)} 秒）` : '', est && this.listenOn() ? (this.host.cap?.running ? this.asrNote || '🎧 听歌对位置：等歌声' : '🎧 共享声音后会听歌对位置') : '', this.trNote].filter(Boolean).join(' · ');
+    document.querySelector('#lyMode').textContent = [this.mode === 'synced' ? `${this.wordly ? '✨ 逐字同步' : '逐行同步（这首没有逐字时间）'} · ${this.src}` : est ? '没有带时间的歌词：估计时间 · 点正在唱的那一句可以校正' : '', this.mode && lag ? `已对齐你听到的声音（晚 ${(lag / 1000).toFixed(2)} 秒）` : '', est && this.listenOn() ? (this.host.cap?.running ? this.asrNote || '🎧 听歌对位置：等歌声' : '🎧 共享声音后会听歌对位置') : '', this.trNote].filter(Boolean).join(' · ');
     const b = document.querySelector('#lyListen'); b.hidden = !est; b.textContent = `🎧 听歌对位置：${this.listenOn() ? '开' : '关'}`;
   },
   showFine() { const f = this.fine(), el = document.querySelector('#lyFine'); el.textContent = f ? `微调 ${f > 0 ? '+' : ''}${f.toFixed(2)} 秒 ✕` : '微调 0'; el.title = f ? '点一下归零' : ''; },
   adjust(delta) {
     if (this.mode === 'synced') store.set('sm3-ly-fine', Math.round(Math.max(-3, Math.min(3, this.fine() + delta)) * 100) / 100);
     else this.offset += delta;
-    this.showFine(); this.cur = -2; this.tick(true);
+    this.showFine(); stage.resync(); this.tick();
   },
   // 声音从电脑抓到 → 你听到，一共晚几毫秒（没在共享声音时＝0，你直接听 YouTube Music）
   delay() { return this.host.cap?.running ? this.host.heardDelay() + CAP_LAT : 0; },
@@ -209,7 +247,11 @@ export const lyrics = {
   // 设好歌词：补齐每个字的时间，记下来源
   use(lines, mode, src) {
     this.lines = fillWords(lines); this.mode = mode; this.src = src; this.status = '';
-    this.wordly = lines.filter((l) => l.real).length > lines.length / 2;
+    // 检查有没有真的拿到字级时间：没有就整句亮（逐行），并写进 console，不静默失效
+    const sung = this.lines.filter((l) => l.text), real = sung.filter((l) => l.real).length;
+    this.wordly = real > sung.length / 2;
+    const say = `[歌词] ${this.now?.title || ''}｜来源 ${src}｜共 ${sung.length} 行，有字级时间 ${real} 行、${sung.reduce((a, l) => a + (l.real ? l.words.length : 0), 0)} 个字`;
+    if (!sung.length) console.warn(say + ' → 空歌词'); else if (!real) console.warn(say + ' → 没有字级时间，自动降级为逐行高亮'); else console.info(say + (real < sung.length ? ' → 没有字级时间的行用逐行高亮' : ' → 逐字高亮'));
     this.retime(); this.renderAll(); this.translate();
   },
   // 每一句什么时候换上来：提早 0.3 秒，但不会打断还没唱完的上一句
@@ -249,7 +291,15 @@ export const lyrics = {
     })();
     const [A] = await Promise.all([pA, pL]);
     if (stale()) return;
-    if (A) return this.use(A, 'synced', 'AMLL 歌词库');
+    if (A) {
+      const ref = synced(3), v = ref ? checkVersion(A, parseLrc(ref.syncedLyrics)) : { ok: null };
+      if (v.ok === false) console.warn(`[歌词] AMLL 逐字歌词跟这个版本对不上（${v.n} 行里只有 ${v.agree} 行一致），不用`);
+      else {
+        if (v.ok === null) { console.warn('[歌词] 没有第二份歌词可以核对版本：如果整首都偏，点正在唱的那句就能对准'); this.loose = true; }
+        else if (v.shift) console.info(`[歌词] 片头长度不同，整首平移 ${v.shift.toFixed(2)} 秒（${v.agree}/${v.n} 行一致）`);
+        return this.use(shiftLines(A, v.shift || 0), 'synced', `AMLL 歌词库${v.shift ? `（已平移 ${v.shift > 0 ? '+' : ''}${v.shift.toFixed(1)} 秒）` : ''}${v.ok === null ? ' · 整首偏了就点正在唱的那句' : ''}`);
+      }
+    }
     if (words) return this.use(words, 'synced', 'LRCLIB');
     if (this.lines.length) return;
     if (noVocal) { this.status = '🎵 纯音乐（没有歌词）'; this.renderAll(); return; }
@@ -374,7 +424,7 @@ export const lyrics = {
     if (job.key !== this.key || this.mode !== 'estimated') return;
     let hit = 0;
     for (const c of m.chunks || []) if (this.asrMatch(normTxt(c.text), job.M0 + (c.s || 0))) hit++;
-    if (hit) { this.asrHits += hit; this.cur = -2; this.tick(); }
+    if (hit) { this.asrHits += hit; stage.resync(); this.tick(); }
     this.asrNote = `🎧 听歌对位置中 · 已对上 ${this.asrHits} 次`; this.showMode();
   },
   // 听到的一段字 → 歌词的哪一句（也比对“这句+下一句”，因为一段可能跨两句）。重复的副歌：选时间最接近目前位置的那一句
@@ -426,86 +476,38 @@ export const lyrics = {
     const L = this.lines[i]; if (!L) return;
     // 同步歌词的时间本来就是准的：点了不改时间（以前点一下会整首移动，还会“学起来”套用到之后每首，容易越弄越不准）
     // 例外：版本长度不同（片头长短不一样）的，只移动这一首
-    if (this.mode === 'synced') { if (this.loose) { this.offset += L.t - this.pos(); this.cur = -2; this.tick(true); } return; }
+    if (this.mode === 'synced') { if (this.loose) { this.offset += L.t - this.pos(); stage.resync(); this.tick(); } return; }
     // 估计时间的歌词：记下对准点（第几句 ↔ 现在的时间），对准点之间按比例调整
     this.addAnchor(i, this.pos(), true);
-    this.cur = -2; this.tick(true);
+    stage.resync(); this.tick();
   },
   index(p) { let k = -1; for (let i = 0; i < this.lines.length; i++) { if (this.lines[i].show <= p) k = i; else break; } return k; },
   renderAll() {
-    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-    const n = this.now, $ = (s) => document.querySelector(s);
-    const ext = !!document.documentElement.dataset.smExt;
-    $('#lyTitle').textContent = n ? n.title : '还没有播放 YouTube Music';
-    $('#lyArtist').textContent = n ? n.artist : (ext ? '在 YouTube Music 放一首歌' : '要先安装 SoundMesh 扩展（1.4 版以上），才能读到 YouTube Music 正在放的歌');
+    const n = this.now, ext = !!document.documentElement.dataset.smExt;
+    stage.setSong(n || { title: '还没有播放 YouTube Music', artist: ext ? '在 YouTube Music 放一首歌' : '要先安装 SoundMesh 扩展，才能读到 YouTube Music 正在放的歌' });
     this.showMode(); this.showFine();
-    // 每个字一个 <span class="w">；没有空格相连的英文音节包在一起，不会从单字中间断行
-    const html = (l) => {
-      let out = '', open = false;
-      l.words.forEach((w, k) => {
-        const glue = !w.sp && l.words[k + 1] && /[\p{Script=Latin}'’-]$/u.test(w.text) && /^[\p{Script=Latin}'’-]/u.test(l.words[k + 1].text);
-        if (glue && !open) { out += '<span class="wg">'; open = true; }
-        out += `<span class="w">${esc(w.text)}</span>`;
-        if (!glue && open) { out += '</span>'; open = false; }
-        if (w.sp) out += ' ';
-      });
-      return out;
-    };
-    $('#lyLines').innerHTML = this.lines.length ? this.lines.map((l, i) => `<div class="ly${this.mode === 'synced' && !this.loose ? ' fixed' : ''}" data-i="${i}">${l.words?.length ? html(l) : '♪'}${this.tr?.[i] ? `<div class="lytr">${esc(this.tr[i])}</div>` : ''}</div>`).join('') : `<div class="lystatus">${esc(this.status || (n ? '' : ext ? '放一首歌就会自动显示歌词' : '需要 SoundMesh 扩展'))}</div>`;
-    this.cur = -2; this.tick(true);
+    stage.setLines(this.lines, this.tr, this.mode === 'synced' && !this.loose);
+    this.songSig = null; this.tick();
   },
-  // 逐字填色：换到这一句时，把每个字的 CSS transition 一次排好（delay＝还有几秒唱到，duration＝唱多久），
-  // 之后全部交给浏览器跑，不用每一帧改样式。只有跳转、暂停、时间偏了才重新排
-  sweep(el, L, p, playing, rate) {
-    const ws = el.querySelectorAll('.w');
-    ws.forEach((w, k) => {
-      const W = L.words[k], d = Math.max(0.06, W.end - W.t), x = Math.max(0, Math.min(1, (p - W.t) / d));
-      w.style.transition = 'none'; w.style.setProperty('--x', `${100 - x * 100}%`); w.classList.toggle('up', x > 0);
-    });
-    el.offsetWidth; // 让上面的“现在位置”先生效，下面才开始动
-    if (!playing) return;
-    ws.forEach((w, k) => {
-      const W = L.words[k], d = Math.max(0.06, W.end - W.t), left = W.t + d - p;
-      if (left <= 0) { w.style.transition = ''; return; }
-      const wait = Math.max(0, W.t - p) / rate, run = Math.min(d, left) / rate;
-      w.style.transition = `background-position ${run.toFixed(3)}s linear ${wait.toFixed(3)}s, transform .45s cubic-bezier(.2,.7,.2,1) ${wait.toFixed(3)}s`;
-      w.style.setProperty('--x', '0%'); w.classList.add('up');
-    });
-  },
-  tick(force) {
-    const $ = (s) => document.querySelector(s);
-    if (!this.lines.length) { const sig = `${this.now?.title}|none`; if (sig !== this.sentSig) { this.sentSig = sig; this.host.shareLyric?.({ title: this.now?.title || '', artist: this.now?.artist || '', line: '', next: '' }); } $('#lyricMini').textContent = this.now ? (this.status || `♪ ${this.now.title}`) : '🎤 歌词：在 YouTube Music 放歌就会显示'; return; }
-    const p = this.pos(), i = this.index(p), L = this.lines[i], next = this.lines[i + 1];
-    // 暂停后缓冲里的声音还会放完，歌词也跟着走完才停
-    const playing = !!this.now && (!this.now.paused || Date.now() - this.now.t < this.delay()), rate = this.now?.rate || 1, clk = performance.now();
-    // 跟上次排的时间表比：差超过 80 毫秒（跳转、校正、暂停又放）就要重排
-    const an = this.an, moved = !an || an.playing !== playing || an.rate !== rate || Math.abs(p - (an.p + (playing ? ((clk - an.clk) / 1000) * rate : 0))) > 0.08;
-    if (moved) this.an = { p, clk, playing, rate };
-    // 把“现在唱到哪一句、每个字的时间”送给手机、平板（at＝p 对应的控制端时钟，它们各自换算）
-    const sig = `${this.now?.title}|${i}|${this.lines.length}|${this.src}|${this.tr ? 1 : 0}`;
-    if (sig !== this.sentSig || moved) {
-      this.sentSig = sig;
-      this.host.shareLyric?.({ title: this.now?.title || '', artist: this.now?.artist || '', line: L ? L.text || '♪' : '', tr: (this.tr && this.tr[i]) || '', next: next ? next.text || '' : '',
-        w: L?.words?.map((w) => [w.text + (w.sp ? ' ' : ''), +(w.t - p).toFixed(3), +(w.end - p).toFixed(3)]), at: clk, on: playing, rate });
+  // 每 0.25 秒：把歌词和播放进度送给手机、平板，更新主画面那一行小字。填色由 stage 每一帧自己算
+  tick() {
+    const $ = (s) => document.querySelector(s), n = this.now;
+    if (!this.lines.length) $('#lyricMini').textContent = n ? (this.status || `♪ ${n.title}`) : '🎤 歌词：在 YouTube Music 放歌就会显示';
+    if (!n) return;
+    const p = this.pos(), clk = performance.now(), on = this.playing(), rate = n.rate || 1;
+    // 整首歌词只在换歌、换歌词、点了校正时送一次
+    const ls = this.lines, songSig = `${this.key}|${ls.length}|${ls.reduce((x, l) => x + l.show, 0).toFixed(2)}|${this.src}|${this.tr ? 1 : 0}|${n.cover || ''}|${this.status}`;
+    let force = false;
+    if (songSig !== this.songSig) {
+      this.songSig = songSig; force = true;
+      const f = (x) => Math.round(x * 1000) / 1000;
+      this.host.shareSong?.({ title: n.title, artist: n.artist, cover: n.cover || '', status: this.status, mode: $('#lyMode').textContent.split(' · ')[0], tr: this.tr, lines: ls.map((l) => [f(l.t), f(l.end), f(l.show), l.text, l.real ? l.words.map((w) => [f(w.t), f(w.end), w.text, w.sp ? 1 : 0]) : 0]) });
     }
-    $('#lyricMini').textContent = L ? `🎤 ${L.text || '♪'}${this.tr?.[i] ? '　' + this.tr[i] : ''}` : `♪ ${this.now?.title || ''}`;
-    if ($('#lyricView').hidden) { this.cur = -2; return; }
-    const box = $('#lyLines'), changed = i !== this.cur;
-    if (changed || force) {
-      const jump = force || Math.abs(i - this.cur) > 1;
-      this.cur = i;
-      box.querySelectorAll('.ly').forEach((el, k) => {
-        const on = k === i, was = el.classList.contains('on');
-        el.classList.toggle('on', on); el.classList.toggle('past', k < i);
-        // 还没唱到的句子把填色清掉（往回跳时）；唱过的保持填满，只让整句慢慢变淡，不会闪
-        if (!on && k > i && (was || el.dataset.done)) { delete el.dataset.done; el.querySelectorAll('.w').forEach((w) => { w.style.transition = 'none'; w.style.setProperty('--x', '100%'); w.classList.remove('up'); }); }
-        if (k <= i) el.dataset.done = '1';
-        if (k < i && jump) el.querySelectorAll('.w').forEach((w) => { w.style.transition = 'none'; w.style.setProperty('--x', '0%'); w.classList.add('up'); });
-      });
-      const el = box.querySelector(`[data-i="${Math.max(0, i)}"]`);
-      if (el) box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: force ? 'auto' : 'smooth' });
-    }
-    const el = L && box.querySelector('.ly.on');
-    if (el && L.words?.length && (changed || force || moved)) this.sweep(el, L, p, playing, rate);
+    // 进度：跟上次送出的往前推，差超过 40 毫秒（拖动、暂停、倍速、微调、延迟改变）才再送
+    const an = this.an, moved = force || !an || an.on !== on || an.rate !== rate || an.can !== this.canCtl() || Math.abs(p - (an.p + (on ? ((clk - an.clk) / 1000) * rate : 0))) > 0.04;
+    if (moved) { this.an = { p, clk, on, rate, can: this.canCtl() }; this.host.shareTime?.({ p, at: clk, on, rate, dur: n.dur, off: this.offset + (this.mode === 'synced' ? this.fine() : 0), can: this.canCtl() }); }
+    if (!ls.length) return;
+    const i = this.index(p), L = ls[i];
+    $('#lyricMini').textContent = L ? `🎤 ${L.text || '♪'}${this.tr?.[i] ? '　' + this.tr[i] : ''}` : `♪ ${n.title || ''}`;
   },
 };
