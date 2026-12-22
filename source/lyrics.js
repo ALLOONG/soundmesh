@@ -27,6 +27,50 @@ function guessLang(lines) {
 }
 // 同一种语言（中文要连简繁都一样才算：繁体歌词选简体也会转成简体）
 const sameLang = (a, b) => a === b || (!a.startsWith('zh') && a.split('-')[0] === b.split('-')[0]);
+// ---------- 听歌对位置（只在找不到带时间的歌词时用）----------
+// 电脑在浏览器里跑免费的语音识别（Whisper，开源模型，从 Hugging Face 下载一次后存在浏览器里，不用账号），
+// 听抓到的声音里唱了什么字，找出是歌词的哪一句，就把那一句对准到那个时间。只是“复制一份”来听，不碰播放的声音。
+const ASR_WORKER = `
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+env.allowLocalModels = false;
+let asr = null, loading = null, gpu = false;
+const say = (m) => self.postMessage(m);
+async function load() {
+  const prog = (p) => { if (p.status === 'progress' && p.total > 1e6) say({ prog: Math.round(p.progress || 0), file: p.file }); };
+  if (self.navigator?.gpu) {
+    try {
+      asr = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback: prog });
+      gpu = true; return;
+    } catch (e) { say({ warn: String(e && e.message || e) }); }
+  }
+  asr = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', { device: 'wasm', dtype: 'q8', progress_callback: prog });
+}
+self.onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (!asr) { loading ||= load(); await loading; say({ ready: true, gpu }); }
+    if (!m.audio) return;
+    const t0 = performance.now();
+    const out = await asr(m.audio, { return_timestamps: true, language: m.lang || null, task: 'transcribe' });
+    say({ id: m.id, chunks: (out.chunks || [{ text: out.text, timestamp: [0, null] }]).map((c) => ({ text: c.text, s: c.timestamp?.[0] ?? 0 })), ms: Math.round(performance.now() - t0) });
+  } catch (err) { say({ id: m.id, err: String(err && err.message || err) }); }
+};
+`;
+// 常见繁体 → 简体（只用来比对歌词，不改显示）：识别出来的字和歌词一个繁一个简也对得上
+const T2S = (() => { const a = '們这這这個个來来說说時时會会對对開开關关無无與与為为讓让從从點点愛爱夢梦讀读聽听見见經经過过還还裡里裏里麼么樣样嗎吗氣气東东車车電电話话問问間间門门長长頭头戀恋戲戏隻只傷伤淚泪憶忆歲岁錯错離离難难願愿實实現现發发給给終终歡欢樂乐寫写習习飛飞風风雲云燈灯陽阳鳥鸟溫温塵尘遠远邊边誰谁該该認认識识謝谢動动聲声夠够號号歸归處处帶带誤误響响語语詞词變变數数歷历億亿緣缘線线紅红綠绿藍蓝結结絕绝總总雙双獨独憂忧傳传輕轻書书筆笔畫画斷断舊旧鐘钟遺遗戰战擁拥驚惊顏颜隨随沒没麗丽漸渐靜静鬧闹盡尽齊齐興兴慣惯餘余腦脑體体須须證证試试貝贝賣卖買买錢钱張张機机場场師师學学員员決决參参憐怜寶宝選选擇择樹树葉叶華华萬万嘆叹憑凭陣阵稱称鬆松題题顯显類类聞闻銀银鐵铁讚赞喚唤墜坠執执圍围園园團团圓圆應应獲获靈灵熱热燒烧煙烟燭烛輪轮轉转達达適适遙遥違违運运連连進进遊游隱隐陰阴際际雖虽雜杂霧雾飄飘馬马騙骗髮发鬥斗魚鱼鮮鲜鳴鸣黃黄龍龙親亲憶忆嚮向準准緊紧擔担徬彷誘诱憾憾錯错淺浅涼凉濕湿滿满漫漫遲迟陌陌將将愛爱'; const m = new Map(); for (let i = 0; i + 1 < a.length; i += 2) m.set(a[i], a[i + 1]); return m; })();
+function normTxt(s) {
+  return [...String(s || '').toLowerCase().normalize('NFKC')].map((c) => T2S.get(c) || c).join('').replace(/[^\p{L}\p{N}]/gu, '');
+}
+// 两段字有多像（0–1）：相邻两个字为一组，看有几组相同
+function similar(a, b) {
+  if (!a || !b) return 0;
+  const grams = (s) => { const m = new Map(); if (s.length === 1) m.set(s, 1); for (let i = 0; i + 1 < s.length; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  const A = grams(a), B = grams(b); let both = 0, na = 0, nb = 0;
+  for (const v of A.values()) na += v; for (const v of B.values()) nb += v;
+  for (const [g, v] of A) both += Math.min(v, B.get(g) || 0);
+  return (2 * both) / (na + nb || 1);
+}
+const WHISPER_LANG = { 'zh-CN': 'chinese', 'zh-TW': 'chinese', ja: 'japanese', ko: 'korean' };
 const firstArtist = (a) => String(a || '').split(/,|&|、|\/| x | X |;| feat\.? | ft\.? /)[0].trim();
 
 export function parseLrc(lrc) {
@@ -54,7 +98,7 @@ export function estimateTimes(text, dur) {
 
 export const lyrics = {
   init(host) {
-    this.host = host; this.now = null; this.key = ''; this.lines = []; this.mode = null; this.status = ''; this.offset = 0; this.anchors = new Map();
+    this.host = host; this.now = null; this.key = ''; this.lines = []; this.mode = null; this.status = ''; this.offset = 0; this.anchors = new Map(); this.userAnch = new Set(); this.asrHits = 0;
     window.addEventListener('message', (e) => {
       const d = e.data; if (e.source !== window || !d) return;
       if (d.__soundmesh === 'nowPlaying') this.onNow(d);
@@ -73,6 +117,7 @@ export const lyrics = {
     sel.onchange = () => { store.set('sm3-ly-lang', sel.value); this.translate(); };
     $('#lyFine').onclick = () => { store.set('sm3-ly-fine', 0); this.cur = -2; this.tick(true); this.showFine(); };
     try { localStorage.removeItem('sm2-ly-bias'); } catch {} // 旧版“学起来”的偏移：可能是点歌词不小心学到的，不再用
+    $('#lyListen').onclick = () => { store.set('sm3-ly-listen', !this.listenOn()); this.asrNote = ''; this.showFine(); this.showMode(); };
     $('#lyLines').addEventListener('click', (e) => { const el = e.target.closest('[data-i]'); if (el) this.tapLine(Number(el.dataset.i)); });
     setInterval(() => this.tick(), 250);
     const loop = () => { if (!$('#lyricView').hidden) this.tick(); requestAnimationFrame(loop); };
@@ -88,6 +133,11 @@ export const lyrics = {
   lang() { return store.get('sm3-ly-lang', 'zh-CN'); },
   // 手动微调（秒，正数＝歌词早一点）：套用到每一首，留着当后备；正常不需要调
   fine() { return store.get('sm3-ly-fine', 0); },
+  showMode() {
+    const lag = Math.round(this.delay()), est = this.mode === 'estimated';
+    document.querySelector('#lyMode').textContent = [this.mode === 'synced' ? '同步歌词 · LRCLIB' : est ? '没有带时间的歌词：估计时间 · 点正在唱的那一句可以校正' : '', this.mode && lag ? `已对齐你听到的声音（晚 ${(lag / 1000).toFixed(2)} 秒）` : '', est && this.listenOn() ? (this.host.cap?.running ? this.asrNote || '🎧 听歌对位置：等歌声' : '🎧 共享声音后会听歌对位置') : '', this.trNote].filter(Boolean).join(' · ');
+    const b = document.querySelector('#lyListen'); b.hidden = !est; b.textContent = `🎧 听歌对位置：${this.listenOn() ? '开' : '关'}`;
+  },
   showFine() { const f = this.fine(), el = document.querySelector('#lyFine'); el.textContent = f ? `微调 ${f > 0 ? '+' : ''}${f.toFixed(2)} 秒 ✕` : '微调 0'; el.title = f ? '点一下归零' : ''; },
   adjust(delta) {
     if (this.mode === 'synced') store.set('sm3-ly-fine', Math.round(Math.max(-3, Math.min(3, this.fine() + delta)) * 100) / 100);
@@ -113,7 +163,7 @@ export const lyrics = {
     } catch { return null; } finally { clearTimeout(timer); }
   },
   async load(n, key) {
-    this.lines = []; this.tr = null; this.trNote = ''; this.mode = null; this.offset = 0; this.anchors = new Map(); this.cur = -2;
+    this.lines = []; this.tr = null; this.trNote = ''; this.mode = null; this.offset = 0; this.anchors = new Map(); this.userAnch = new Set(); this.asrHits = 0; this.abuf = null; this.asrPending = null; this.asrNote = this.worker ? '🎧 听歌对位置中' : ''; this.cur = -2;
     this.status = '🔎 正在找歌词…'; this.renderAll();
     const title = cleanTitle(n.title), artist = firstArtist(n.artist), dur = Math.round(n.dur || 0);
     const pick = (list) => {
@@ -196,14 +246,98 @@ export const lyrics = {
     for (const x of texts) lines.push(x.trim() ? await tr.translate(x) : '');
     return { lines, by: 'Chrome 离线翻译' };
   },
-  // 估计时间的歌词：点“正在唱的这一句”当作对准点；点越多句越准（对准点之间线性调整）
-  tapLine(i) {
-    const L = this.lines[i]; if (!L) return;
-    // 同步歌词的时间本来就是准的：点了不改时间（以前点一下会整首移动，还会“学起来”套用到之后每首，容易越弄越不准）
-    if (this.mode === 'synced') return;
-    // 估计时间的歌词：记下对准点（第几句 ↔ 现在的时间），对准点之间按比例调整
-    this.anchors.set(i, this.pos());
+  // ---------- 听歌对位置 ----------
+  listenOn() { return store.get('sm3-ly-listen', true); },
+  asrWanted() { return this.mode === 'estimated' && this.lines.length > 2 && this.listenOn() && !!this.host.cap?.running && !!this.now && !this.now.paused; },
+  // 抓到的声音某个时刻（控制端时间）＝ YouTube Music 的第几秒
+  mediaAt(tsHost) {
+    const n = this.now, wall = tsHost + (Date.now() - performance.now());
+    return n.pos + ((wall - CAP_LAT - n.t) / 1000) * (n.rate || 1);
+  },
+  // 每 20ms 收到一段电脑声音（复制一份）：变成 16kHz 单声道，滤掉低音（鼓、贝斯），凑满 8 秒交给识别
+  feed(ts, L, R) {
+    if (!this.asrWanted()) { this.abuf = null; return; }
+    let b = this.abuf;
+    if (!b || b.key !== this.key || Math.abs(ts - b.next) > 30) b = this.abuf = { key: this.key, t0: ts, parts: [], n: 0, hx: 0, hy: 0 };
+    const out = new Float32Array(L.length / 3), a = 0.954; // 一阶高通约 120Hz
+    for (let i = 0, k = 0; k < out.length; i += 3, k++) {
+      const x = (L[i] + R[i] + L[i + 1] + R[i + 1] + L[i + 2] + R[i + 2]) / 6;
+      b.hy = a * (b.hy + x - b.hx); b.hx = x; out[k] = b.hy;
+    }
+    b.parts.push(out); b.n += out.length; b.next = ts + (L.length / 48000) * 1000;
+    if (b.n < 16000 * 8) return;
+    const all = new Float32Array(b.n); let o = 0; for (const p of b.parts) { all.set(p, o); o += p.length; }
+    this.asrSend(all, this.mediaAt(b.t0));
+    // 留最后 2 秒（跨在两段中间的那句也听得到）
+    const keep = all.slice(all.length - 32000);
+    b.parts = [keep]; b.n = keep.length; b.t0 = b.next - 2000;
+  },
+  asrSend(audio, M0) {
+    if (!this.worker) {
+      try {
+        this.worker = new Worker(URL.createObjectURL(new Blob([ASR_WORKER], { type: 'text/javascript' })), { type: 'module' });
+        this.worker.onmessage = (e) => this.asrMsg(e.data);
+        this.worker.onerror = () => { this.asrNote = '⚠️ 听歌识别载入失败'; this.showMode(); };
+        this.asrNote = '🎧 第一次用：正在下载听歌识别模型…'; this.showMode();
+      } catch { this.asrNote = '⚠️ 这个浏览器跑不了听歌识别'; this.showMode(); return; }
+    }
+    const job = { id: (this.asrId = (this.asrId || 0) + 1), key: this.key, M0, audio, lang: WHISPER_LANG[guessLang(this.lines.map((l) => l.text).filter(Boolean))] || null };
+    if (this.asrBusy) { this.asrPending = job; return; } // 电脑忙不过来：只留最新那段
+    this.asrRun(job);
+  },
+  asrRun(job) {
+    this.asrBusy = job; this.asrPending = null;
+    this.worker.postMessage({ id: job.id, audio: job.audio, lang: job.lang }, [job.audio.buffer]);
+  },
+  asrMsg(m) {
+    if (m.prog !== undefined) { this.asrNote = `🎧 下载听歌识别模型 ${m.prog}%（只要下载一次）`; this.showMode(); return; }
+    if (m.ready) { this.asrNote = `🎧 听歌对位置中${m.gpu ? '' : '（电脑没有显卡加速，用小模型，比较不准）'}`; this.showMode(); return; }
+    if (m.warn) return;
+    const job = this.asrBusy; this.asrBusy = null;
+    if (this.asrPending) this.asrRun(this.asrPending);
+    if (!job || m.id !== job.id) return;
+    if (m.err) { this.asrNote = '⚠️ 听歌识别出错：' + m.err.slice(0, 60); this.showMode(); return; }
+    this.asrLast = (m.chunks || []).map((c) => c.text).join(' ').trim();
+    if (job.key !== this.key || this.mode !== 'estimated') return;
+    let hit = 0;
+    for (const c of m.chunks || []) if (this.asrMatch(normTxt(c.text), job.M0 + (c.s || 0))) hit++;
+    if (hit) { this.asrHits += hit; this.cur = -2; this.tick(); }
+    this.asrNote = `🎧 听歌对位置中 · 已对上 ${this.asrHits} 次`; this.showMode();
+  },
+  // 听到的一段字 → 歌词的哪一句（也比对“这句+下一句”，因为一段可能跨两句）。重复的副歌：选时间最接近目前位置的那一句
+  asrMatch(t, M) {
+    if (t.length < 3) return false;
+    const L = this.lines.map((l) => normTxt(l.text));
+    const cand = [];
+    for (let i = 0; i < L.length; i++) {
+      if (!L[i]) continue;
+      let sc = similar(t, L[i]);
+      if (L[i + 1]) sc = Math.max(sc, similar(t, L[i] + L[i + 1]) * 0.97);
+      if (t.length > L[i].length * 1.6 && L[i + 1]) sc = Math.max(sc, similar(t, L[i] + L[i + 1] + (L[i + 2] || '')) * 0.95);
+      cand.push([i, sc]);
+    }
+    const best = Math.max(0, ...cand.map((c) => c[1])), need = t.length < 6 ? 0.72 : 0.5;
+    if (best < need) return false;
+    const close = cand.filter((c) => c[1] >= best - 0.08).sort((a, b) => Math.abs(this.lines[a[0]].t - (M + this.offset)) - Math.abs(this.lines[b[0]].t - (M + this.offset)));
+    return this.addAnchor(close[0][0], M + this.offset, false);
+  },
+  // 记下对准点（第几句 ↔ 歌的第几秒）。前后矛盾的旧对准点拿掉（你自己点的不拿掉，跟你点的矛盾就不要这次的）
+  addAnchor(i, v, user) {
+    for (const [k, x] of this.anchors) {
+      if (k === i) continue;
+      const bad = (k < i && x >= v - 0.3) || (k > i && x <= v + 0.3);
+      if (!bad) continue;
+      if (this.userAnch.has(k) && !user) return false;
+      this.anchors.delete(k); this.userAnch.delete(k);
+    }
+    if (!user && this.userAnch.has(i)) return false;
+    this.anchors.set(i, v); if (user) this.userAnch.add(i);
+    this.applyAnchors();
+    return true;
+  },
+  applyAnchors() {
     const an = [...this.anchors].map(([k, v]) => [this.lines[k].est, v]).sort((a, b) => a[0] - b[0]);
+    if (!an.length) return;
     for (const l of this.lines) {
       const e = l.est;
       if (an.length === 1) { l.t = e + (an[0][1] - an[0][0]); continue; }
@@ -212,6 +346,14 @@ export const lyrics = {
       const slope = b[0] !== a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 1;
       l.t = a[1] + (e - a[0]) * Math.max(0.5, Math.min(2, slope));
     }
+  },
+  // 估计时间的歌词：点“正在唱的这一句”当作对准点；点越多句越准（对准点之间线性调整）
+  tapLine(i) {
+    const L = this.lines[i]; if (!L) return;
+    // 同步歌词的时间本来就是准的：点了不改时间（以前点一下会整首移动，还会“学起来”套用到之后每首，容易越弄越不准）
+    if (this.mode === 'synced') return;
+    // 估计时间的歌词：记下对准点（第几句 ↔ 现在的时间），对准点之间按比例调整
+    this.addAnchor(i, this.pos(), true);
     this.cur = -2; this.tick(true);
   },
   index(p) { let k = -1; for (let i = 0; i < this.lines.length; i++) { if (this.lines[i].t <= p) k = i; else break; } return k; },
@@ -221,9 +363,7 @@ export const lyrics = {
     const ext = !!document.documentElement.dataset.smExt;
     $('#lyTitle').textContent = n ? n.title : '还没有播放 YouTube Music';
     $('#lyArtist').textContent = n ? n.artist : (ext ? '在 YouTube Music 放一首歌' : '要先安装 SoundMesh 扩展（1.4 版以上），才能读到 YouTube Music 正在放的歌');
-    const lag = Math.round(this.delay());
-    $('#lyMode').textContent = [this.mode === 'synced' ? '同步歌词 · LRCLIB' : this.mode === 'estimated' ? '估计时间 · 点正在唱的那一句可以校正' : '', this.mode && lag ? `已对齐你听到的声音（晚 ${(lag / 1000).toFixed(2)} 秒）` : '', this.trNote].filter(Boolean).join(' · ');
-    this.showFine();
+    this.showMode(); this.showFine();
     $('#lyLines').innerHTML = this.lines.length ? this.lines.map((l, i) => `<div class="ly${this.mode === 'synced' ? ' fixed' : ''}" data-i="${i}">${esc(l.text || '♪')}${this.tr?.[i] ? `<div class="lytr">${esc(this.tr[i])}</div>` : ''}</div>`).join('') : `<div class="lystatus">${esc(this.status || (n ? '' : ext ? '放一首歌就会自动显示歌词' : '需要 SoundMesh 扩展'))}</div>`;
     this.cur = -2; this.tick(true);
   },

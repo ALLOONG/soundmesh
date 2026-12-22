@@ -239,6 +239,7 @@ const host = {
     const lag = hostNow() - (ts + 20);
     if (Date.now() - (this.calEndAt || 0) > 3000) this.lagMax = Math.max(this.lagMax, lag);
     if (this.calGen) return; // 校准中：由校准串流接管
+    lyrics.feed(ts, L, R); // 歌词“听歌对位置”：只复制一份去听，不改声音
     const pair = [L, R];
     this.dispatch(ts, () => pair);
   },
