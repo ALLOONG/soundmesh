@@ -109,3 +109,9 @@ input#nodeName { width: 100%; margin: 6px 0; }
 .viswrap video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
 .viswrap:fullscreen video{height:100%;aspect-ratio:auto}
 .visfull{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:6px 12px;font-size:14px}
+.lyright { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.lylang { background: #1d1733; color: #fff; border: 1px solid #3a2f66; border-radius: 8px; padding: 4px 8px; font-size: 14px; }
+.ly.fixed { cursor: default; }
+.lytr { font-size: .62em; font-weight: 500; color: rgba(201,184,255,.45); margin-top: 2px; }
+.ly.past .lytr { color: rgba(201,184,255,.55); }
+.ly.on .lytr { color: #c9b8ff; -webkit-text-fill-color: #c9b8ff; }

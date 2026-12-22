@@ -95,14 +95,14 @@ const host = {
     if (!d) {
       const saved = store.get('sm2-dev-' + info.did, {});
       const n = this.devs.size, ang = (n * 137.5 * Math.PI) / 180;
-      d = { did: info.did, name: saved.name || info.name, type: saved.type || info.type, typeSet: !!saved.type, x: saved.x ?? Math.cos(ang) * 1.5, y: saved.y ?? Math.sin(ang) * 1.5 - 0.5, vol: saved.vol ?? 1, trim: saved.trim ?? 0, calibrated: !!saved.calibrated, lvl: saved.lvl ?? 0, lvlSet: !!saved.lvlSet, stats: {}, statsAt: 0, lastPing: 0, client: null };
+      d = { did: info.did, name: saved.name || info.name, type: saved.type || info.type, typeSet: !!saved.type, x: saved.x ?? Math.cos(ang) * 1.5, y: saved.y ?? Math.sin(ang) * 1.5 - 0.5, vol: saved.vol ?? 1, trim: saved.trim ?? 0, calibrated: !!saved.calibrated, lvl: saved.lvl ?? 0, lvlSet: !!saved.lvlSet, lat: Number.isFinite(saved.lat) ? saved.lat : null, stats: {}, statsAt: 0, lastPing: 0, client: null };
       this.devs.set(info.did, d);
     }
     if (info.name) d.name = info.name;
     if (info.type && !d.typeSet) d.type = info.type;
     return d;
   },
-  save(d) { store.set('sm2-dev-' + d.did, { name: d.name, x: d.x, y: d.y, vol: d.vol, trim: d.trim, calibrated: d.calibrated, lvl: d.lvl, lvlSet: d.lvlSet, type: d.typeSet ? d.type : undefined }); },
+  save(d) { store.set('sm2-dev-' + d.did, { name: d.name, x: d.x, y: d.y, vol: d.vol, trim: d.trim, calibrated: d.calibrated, lvl: d.lvl, lvlSet: d.lvlSet, lat: d.lat, type: d.typeSet ? d.type : undefined }); },
   online(d) { return d.did === 'self' ? this.settings.selfOn : !!d.client && hostNow() - d.lastPing < 6000; },
   active() { return [...this.devs.values()].filter((d) => this.online(d)); },
 
@@ -208,6 +208,14 @@ const host = {
     for (const x of set) { x.lvl = Math.round(Math.max(-30, x.lvl - top) * 10) / 10; this.save(x); }
   },
   planOf(d) { return { D: r2(d.trim + this.distDelay(d)), vol: Math.round(this.gainOf(d) * 1e4) / 1e4, ld: this.ld }; },
+  // 你“听到”的声音比电脑抓到的晚多少（ms）：缓冲 + 这台的延迟 + 这台实际出声的延迟（喇叭/蓝牙/距离）。
+  // 校准过的设备用校准时麦克风实际量到的（最准）；没校准的用到你的距离估算。取在线设备的中位数。歌词用它对齐声音。
+  extraLat(d) { return d.calibrated && Number.isFinite(d.lat) ? d.lat : (this.distOf(d) / 343) * 1000; },
+  heardDelay() {
+    const act = this.active().filter((d) => d.vol > 0);
+    if (!act.length) return this.ld;
+    return median(act.map((d) => this.ld + this.planOf(d).D + this.extraLat(d)));
+  },
   // 歌词/歌名送给所有设备（平板、手机的播放画面会显示）
   shareLyric(o) { this.lyNow = o; for (const d of this.devs.values()) if (d.client) this.link.send(d.client, { t: 'lyric', ...o }); },
   sendPlan(d) {
@@ -324,6 +332,7 @@ const host = {
     const T0 = hostNow() + 600, sched = [];
     for (let r = 0; r < reps; r++) devs.forEach((d, i) => sched.push({ did: d.did, ts: T0 + (r * devs.length + i) * gap + Math.random() * (gap > 1000 ? 300 : 200) }));
     const gains = new Map(devs.map((d) => [d.did, this.gainOf(d)])); // 量的这段时间每台实际的音量（之后用来换算）
+    const ld0 = this.ld, D0 = new Map(devs.map((d) => [d.did, this.planOf(d).D])); // 量的这段时间的缓冲和延迟（算“实际出声延迟”用）
     const cdb = new Map(devs.map((d) => [d.did, this.centreDb(d)])); // 其中“左右置中”调了多少（量音量平衡时要扣掉）
     const lo = this.ld - 300, hi = this.ld + 1800, end = Math.max(...sched.map((x) => x.ts)) + hi + 250;
     out(`🔊 ${label}：各设备轮流发出“沙沙”校准音（每台 ${reps} 次），请保持安静、不要移动设备…（约 ${Math.ceil((end - hostNow()) / 1000)} 秒）`);
@@ -342,7 +351,7 @@ const host = {
       const close = vals.filter((v) => m !== null && Math.abs(v - m) <= 2); // 真实手机每次出声本来就会差 1–2ms
       const ok = close.length >= Math.max(2, Math.ceil(reps * 0.75)) && f.clarity > 4 && f.unique < 0.8;
       const rough = !ok && heard.length >= 2 && f.clarity > 5 && f.unique < 0.8 ? m : null;
-      return { d, lv: lv[i], gain: gains.get(d.did), cdb: cdb.get(d.did) || 0, ok, rough, val: ok ? median(close) : null, heard: heard.length, of: reps, spread: close.length > 1 ? Math.max(...close) - Math.min(...close) : null, clarity: f.clarity };
+      return { d, lv: lv[i], gain: gains.get(d.did), cdb: cdb.get(d.did) || 0, ok, rough, val: ok ? median(close) : null, lat: ok ? median(close) - ld0 - D0.get(d.did) : null, heard: heard.length, of: reps, spread: close.length > 1 ? Math.max(...close) - Math.min(...close) : null, clarity: f.clarity };
     });
   },
   // 校准前检查：声音有没有被挡住、是不是在后台、连接是不是还活着、有没有在收声音
@@ -391,7 +400,7 @@ const host = {
     let devs = this.active();
     if (micId !== 'self' && !this.online(this.devs.get(micId) || {})) return toast('选的录音设备不在线');
     this.calibrating = true; $('#calBtn').disabled = true; $('#lvlBtn').disabled = true;
-    const before = new Map([...this.devs.values()].map((d) => [d, { trim: d.trim, calibrated: d.calibrated, lvl: d.lvl, lvlSet: d.lvlSet }]));
+    const before = new Map([...this.devs.values()].map((d) => [d, { trim: d.trim, calibrated: d.calibrated, lvl: d.lvl, lvlSet: d.lvlSet, lat: d.lat }]));
     const skipped = [], hist = [], lvHist = new Map(), lvTrend = [];
     let rows = null, first = null, done = false, lvDone = !this.settings.autoLevel, lvFail = 0, lvLast = null;
     try {
@@ -446,6 +455,8 @@ const host = {
         if (done && lvDone) break;
         this.publish(); out('⏳ 已调整，等设备套用…'); await sleep(1500);
       }
+      // 记下每台“实际出声”的延迟（喇叭、蓝牙、到你的距离）：歌词靠它对齐你听到的声音
+      for (const r of rows || []) if (r.ok && Number.isFinite(r.lat) && r.lat > -50 && r.lat < 1500) r.d.lat = r2(r.lat);
       for (const d of devs) this.save(d);
       const lvHtml = this.levelReport(devs, lvTrend, lvLast, lvDone, first);
       if (levelOnly) {
@@ -518,8 +529,8 @@ const host = {
       if (b.dataset.k === 'forget' && d.did !== 'self') { if (d.client) this.link.drop(d.client); this.devs.delete(d.did); this.render(); }
     });
     $('#diagBtn').onclick = () => {
-      const lines = [`SoundMesh 3 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms`];
-      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 自动音量=${r2(this.autoDb(d))}dB 置中=${r2(this.centreDb(d))}dB${d.lvlSet ? '(实测)' : '(距离)'} 位置=(${r2(d.x)},${r2(d.y)})`); }
+      const lines = [`SoundMesh 3 诊断 ${new Date().toLocaleString()} · 版本 ${BUILD}`, `缓冲 ${this.ld} ms（下限 ${this.floor}）· 来源 ${this.cap.running ? this.cap.label : '无'} · 电脑处理延迟 ${Math.round(Math.max(0, ...this.lagHist))} ms · 歌词扣掉 ${Math.round(this.heardDelay())} ms（微调 ${lyrics.fine()} 秒）`];
+      for (const d of this.devs.values()) { const s = d.stats; lines.push(`${d.name} [${d.did}] ${this.online(d) ? '在线' : '离线'} ${d.via || ''} rtt=${s.rtt} 抖动=${s.jitter} 声音=${s.unlocked} 后台=${s.hidden} 对时=${s.synced} 收到=${s.got} 迟到=${s.late} 补偿=${s.conceals} 重对齐=${s.resyncs} 误差=${s.err} 输出延迟=${s.out} 塞车=${d.choked || 0} 打招呼=${d.hellos || 0} 连线次数=${d.links || 0} 对时请求=${d.pings || 0} 版本=${d.build || '旧'} 类型=${d.type} 微调=${d.trim} 出声延迟=${d.lat ?? '—'} 自动音量=${r2(this.autoDb(d))}dB 置中=${r2(this.centreDb(d))}dB${d.lvlSet ? '(实测)' : '(距离)'} 位置=(${r2(d.x)},${r2(d.y)})`); }
       $('#diagOut').value = lines.join('\n'); $('#diagOut').hidden = false; $('#diagOut').select();
     };
   },
@@ -849,9 +860,13 @@ const node = {
       g.fillText(ly.title ? `${ly.title}${ly.artist ? ' · ' + ly.artist : ''}` : this.name || 'SoundMesh', W / 2, 60);
       g.fillStyle = '#fff'; g.font = 'bold 56px system-ui, sans-serif';
       const main = ly.line || (ly.title ? '♪' : this.stage === 'play' ? '♪' : '等待播放…');
-      wrap(main, W - 80).forEach((s, k) => g.fillText(s, W / 2, H / 2 - 20 + k * 66));
+      const rows = wrap(main, W - 80).slice(0, 3);
+      rows.forEach((s, k) => g.fillText(s, W / 2, H / 2 - 20 + k * 66));
+      let y = H / 2 - 20 + rows.length * 66;
+      if (ly.tr) { g.fillStyle = '#c9b8ff'; g.font = '38px system-ui, sans-serif'; wrap(ly.tr, W - 100).slice(0, 2).forEach((s, k) => g.fillText(s, W / 2, y + k * 46)); y += 104; }
+      else y += 54;
       g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '34px system-ui, sans-serif';
-      if (ly.next) g.fillText(wrap(ly.next, W - 120)[0], W / 2, H / 2 + 120);
+      if (ly.next) g.fillText(wrap(ly.next, W - 120)[0], W / 2, y);
       requestAnimationFrame(draw);
     };
     requestAnimationFrame(draw);
