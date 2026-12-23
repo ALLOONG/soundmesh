@@ -10,7 +10,7 @@
 ## 特色
 
 - **连得稳**：每台设备只建一条连线（声音和对时各走一条通道，互不卡住）；主通道和备用通道同时尝试，谁先通用谁；一定要收到控制端回应才算连上；5 秒收不到回应就整个重连；直接连失败会改走中继服务器；同一台设备开两个分页，新的接手、旧的自动停下；旧版网页连不进新版的房间。
-- **声音无损**：48kHz / 16 位，不压缩、不加任何音效或压限。两台设备的时钟快慢差，只在最安静的地方加减一个采样点，其余采样点原封不动。
+- **声音无损**：48kHz / 16 位，传送时不压缩；音效选“原声”时完全不处理。两台设备的时钟快慢差，只在最安静的地方加减一个采样点，其余采样点原封不动。
 - **对得齐**：每个采样点都排在同一个时间播放，设备之间误差通常在 1 毫秒以内。
 - **自动校准**：用一个麦克风（电脑或任何一台手机）听各设备轮流发出的校准音，自动补偿每台设备的喇叭、蓝牙延迟和距离。
 - **自动平衡音量**：平常按画布上离你的距离调整（近的调小、和最远那台一样大声）；校准或按「🔊 只平衡音量」时，在你的位置用麦克风实际量每台有多大声，连喇叭本身大小声的差别也补上。只会调小、不会放大，不影响音质；每台的「音量」滑杆是你手动的偏好，叠在上面。
@@ -60,7 +60,7 @@ No apps, no accounts. Open a web page, scan a QR code, done.
 ## Highlights
 
 - **Reliable connection**: one link per device (audio and clock sync travel in separate channels so neither blocks the other). Main and backup channels race and the first to connect wins. A device only counts as connected after the host replies; 5 seconds of silence triggers a full reconnect; a failed direct link falls back to a relay (TURN) server. Two tabs on one device: the newer takes over and the older stops. Old pages can't join new rooms.
-- **Lossless audio**: 48 kHz / 16-bit PCM with no compression, effects or limiting. Clock drift between devices is absorbed by adding or removing a single sample at the quietest point; every other sample is passed through untouched.
+- **Lossless audio**: 48 kHz / 16-bit PCM sent uncompressed; with sound set to Original it is played untouched. Clock drift between devices is absorbed by adding or removing a single sample at the quietest point; every other sample is passed through untouched.
 - **Sample-accurate sync**: every sample is scheduled against a shared clock, so devices typically stay within 1 ms of each other.
 - **Auto calibration**: one microphone (the computer's or any phone's) listens while each device plays its own calibration signature, then compensates each device's speaker, Bluetooth and distance delay.
 - **Auto volume balance**: by default each device's level follows its distance from you on the canvas (nearer devices are turned down to match the farthest one). During calibration, or with "🔊 只平衡音量" (balance volume only), the microphone at your seat measures how loud each device really is, so differences between speakers are corrected too. It only ever turns devices down, never boosts, so quality is untouched; each device's volume slider is your manual preference on top.
