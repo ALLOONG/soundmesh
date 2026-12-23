@@ -2,9 +2,10 @@
 // 经验：
 // 1. 声卡时间↔时钟的对应关系用 3 秒中位数（一次离谱读数不会让整台设备跳 10 多 ms）。
 // 2. 设备自己的延迟改了、或卡顿后偏差 > 3ms：直接跳到正确位置（以前每秒只追 1–3ms，要十几秒才对齐）。
-// 3. 音质：平常每个采样点原样播放（没有重采样、没有压限）；两边时钟快慢差累积到 1.5 个采样点时，
+// 3. 音质：选“原声”时每个采样点原样播放（没有重采样、没有压限）；两边时钟快慢差累积到 1.5 个采样点时，
 //    只在这一段“最安静”的地方加/减 1 个采样点并做 0.7ms 的交叉淡化，其他采样点一个都不动。
 import { PLAYER_SRC } from './worklet.js';
+import { Tone } from './sound.js';
 
 export class Player {
   constructor(clock) {
@@ -12,6 +13,7 @@ export class Player {
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
     this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination);
+    this.tone = new Tone();
     this.vol = 1; this.D = 0; this.ld = 300;
     this.stats = { got: 0, late: 0, resyncs: 0, conceals: 0, err: null };
     this.cursor = null; this.ema = 0; this.lastJump = 0; this.prevD = null;
@@ -31,7 +33,8 @@ export class Player {
       setInterval(() => this.node.port.postMessage({ stats: 1 }), 1000);
     }
   }
-  setPlan({ D, vol, ld }) {
+  setPlan({ D, vol, ld, tone }) {
+    if (tone !== undefined) this.tone.set(tone);
     if (Number.isFinite(D)) this.D = D;
     if (Number.isFinite(ld)) this.ld = ld;
     if (Number.isFinite(vol) && vol !== this.vol) { this.vol = vol; this.out.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.03); }
@@ -78,6 +81,7 @@ export class Player {
   push(ts, planes) {
     if (!this.node || !this.clock.synced) return;
     this.stats.got++;
+    planes = this.tone.run(planes); // 饱满音效（没有延迟）；选“原声”或校准时原样通过
     const sr = 48000, N = planes[0].length;
     const expF = Math.round(this.clockToCtx(ts + this.ld + this.D) * sr);
     const minF = Math.round((this.ctx.currentTime + 0.012) * sr);

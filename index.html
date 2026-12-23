@@ -224,7 +224,8 @@ input#nodeName { width: 100%; margin: 6px 0; }
           <div class="meter"><div id="level"></div></div>
           <div id="lyricMini" class="lymini" title="点一下打开全屏歌词"></div>
           <button id="shareBtn" class="primary big">▶ 共享电脑声音</button><button id="stopBtn" class="big" hidden>■ 停止送声音</button>
-          <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损，不加任何音效。</div>
+          <div class="muted small">选正在放歌的<b>分页</b>，打开“<b>同时共享分页音频</b>”。48kHz / 16 位无损传送。</div>
+          <div class="row small tonerow"><span>音效</span><div class="seg" id="toneSeg"><button data-v="0" title="完全不处理">原声</button><button data-v="1" title="低音交给电脑，小喇叭补泛音，视频太小声会自动加大">💪 饱满</button><button data-v="2" title="低音和厚度更多，适合电影">🔥 更强</button></div><span id="toneInfo" class="muted"></span></div>
           <label class="small toggle"><input type="checkbox" id="selfOn" /><span></span> 这台电脑也出声</label>
         </div>
         <div class="invite">
@@ -2647,7 +2648,7 @@ mqtt/dist/mqtt.esm.js:
   *)
 */
 </script>
-<script type="module">const BUILD = '12-22 20:55';
+<script type="module">const BUILD = '12-23 09:40';
 // ===== fft.js =====
 class FFT {
   constructor(n) {
@@ -3318,13 +3319,119 @@ class SMLivePlayer extends AudioWorkletProcessor {
 registerProcessor('sm-live-player', SMLivePlayer);
 `;
 
+// ===== sound.js =====
+// 饱满音效：让“几台小喇叭一起放”听起来有力，不空。
+// 1. Loudness（控制端）：视频通常比音乐小声很多。慢慢量响度，太小声就整体提高，只加大、不压小；有限幅不会爆音。
+// 2. Tone（每台设备各自做）：低音交给最有力的那台（主力，通常是电脑），手机、平板不重复放低音——
+//    同样的低音从几台放出来、差几毫秒就会互相抵消，这是“空空的”主要原因。
+//    小喇叭放不出的低音，用它的泛音代替（虚拟低音：耳朵听到 120、180、240 Hz 就会觉得有 60 Hz）。
+// 全部没有延迟（一个采样点都不晚），所以不影响设备之间的同步和影片对嘴。校准时会自动关掉。
+class Biquad {
+  constructor(type, f, q = 0.707, db = 0, sr = 48000) {
+    const w = (2 * Math.PI * f) / sr, c = Math.cos(w), s = Math.sin(w), al = s / (2 * q), A = 10 ** (db / 40), r = 2 * Math.sqrt(A) * al;
+    let b0, b1, b2, a0, a1, a2;
+    if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+    else if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+    else if (type === 'pk') { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = b1; a2 = 1 - al / A; }
+    else if (type === 'ls') { b0 = A * (A + 1 - (A - 1) * c + r); b1 = 2 * A * (A - 1 - (A + 1) * c); b2 = A * (A + 1 - (A - 1) * c - r); a0 = A + 1 + (A - 1) * c + r; a1 = -2 * (A - 1 + (A + 1) * c); a2 = A + 1 + (A - 1) * c - r; }
+    else { b0 = A * (A + 1 + (A - 1) * c + r); b1 = -2 * A * (A - 1 + (A + 1) * c); b2 = A * (A + 1 + (A - 1) * c - r); a0 = A + 1 - (A - 1) * c + r; a1 = 2 * (A - 1 - (A + 1) * c); a2 = A + 1 - (A - 1) * c - r; }
+    this.k = [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]; this.x = 0; this.y = 0;
+  }
+  run(p) {
+    const [b0, b1, b2, a1, a2] = this.k; let z1 = this.x, z2 = this.y;
+    for (let i = 0; i < p.length; i++) { const v = p[i], o = b0 * v + z1; z1 = b1 * v - a1 * o + z2; z2 = b2 * v - a2 * o; p[i] = o; }
+    this.x = Math.abs(z1) < 1e-20 ? 0 : z1; this.y = Math.abs(z2) < 1e-20 ? 0 : z2;
+    return p;
+  }
+}
+
+// 限幅：整段（20ms）已经在手上，可以先看到后面的尖峰，提早 2ms 平滑地压下去；两声道一起压，左右位置不会飘
+class Limiter {
+  constructor(ceil = 0.94) { this.ceil = ceil; this.g = 1; }
+  run(planes) {
+    const N = planes[0].length, G = new Float32Array(N), up = 1 - Math.exp(-1 / (0.12 * 48000)), dn = 1 / 96;
+    let hit = this.g < 0.9999;
+    for (let i = 0; i < N; i++) { let m = 0; for (const p of planes) { const a = Math.abs(p[i]); if (a > m) m = a; } G[i] = m > this.ceil ? this.ceil / m : 1; if (G[i] < 1) hit = true; }
+    if (!hit) return planes;
+    for (let i = N - 2; i >= 0; i--) { const lim = G[i + 1] + dn; if (G[i] > lim) G[i] = lim; } // 往前铺 2ms 的斜坡
+    let g = this.g;
+    for (let i = 0; i < N; i++) { g = Math.min(G[i], g + (1 - g) * up); for (const p of planes) p[i] *= g; }
+    this.g = g; return planes;
+  }
+}
+
+// 控制端：响度太小就补（目标约 -15 LUFS，最多加 maxDb）。静音时不动，避免把底噪拉起来
+class Loudness {
+  constructor() { this.f = [new Biquad('hp', 60), new Biquad('hp', 60)]; this.s = [new Biquad('hs', 1700, 0.707, 4), new Biquad('hs', 1700, 0.707, 4)]; this.lim = new Limiter(); this.hist = []; this.acc = 0; this.n = 0; this.db = 0; this.cur = 1; }
+  run(planes, maxDb) {
+    let e = 0;
+    planes.forEach((p, c) => { const t = this.s[c].run(this.f[c].run(p.slice())); for (let i = 0; i < t.length; i++) e += t[i] * t[i]; });
+    this.acc += e / planes[0].length; this.n++;
+    if (this.n === 20) { // 每 0.4 秒一格，看最近 12 秒
+      const l = -0.691 + 10 * Math.log10(this.acc / 20 + 1e-12); this.acc = 0; this.n = 0;
+      if (l > -50) { this.hist.push(l); if (this.hist.length > 30) this.hist.shift(); }
+      if (this.hist.length >= 3) {
+        const mean = (a) => 10 * Math.log10(a.reduce((x, v) => x + 10 ** (v / 10), 0) / a.length), all = mean(this.hist), lufs = mean(this.hist.filter((v) => v > all - 10));
+        const want = Math.max(0, Math.min(maxDb, -15 - lufs)); this.lufs = lufs;
+        this.db += Math.max(-1.2, Math.min(0.5, want - this.db)); // 加大要慢（每秒约 1.2 dB），听不出在动；太大声时退得快一点
+      }
+    }
+    const to = 10 ** (Math.min(this.db, maxDb) / 20), from = this.cur; this.cur = to;
+    if (from === 1 && to === 1) return planes;
+    const N = planes[0].length, out = planes.map((p) => { const o = new Float32Array(N); for (let i = 0; i < N; i++) o[i] = p[i] * (from + ((to - from) * i) / N); return o; });
+    return this.lim.run(out);
+  }
+}
+
+// 每种设备的音色。main＝低音主力（全频段）；其他台把低音让出来。lv：1 饱满、2 更强
+function toneSpec(type, main, lv) {
+  if (!lv) return null;
+  const k = lv === 2 ? 1.7 : 1;
+  if (type === 'phone') return { hp: main ? 110 : 220, ls: 0, pk: [430, 3 * k], hs: -1.5, vb: 1.1 * k };
+  if (type === 'tablet') return { hp: main ? 80 : 160, ls: main ? 3 * k : 0, pk: [320, 2.5 * k], hs: -1, vb: 0.95 * k };
+  return { hp: main ? 32 : 120, ls: main ? 4 * k : 0, pk: [230, 2 * k], hs: 0, vb: 0.35 * k };
+}
+
+class Tone {
+  set(spec) {
+    const key = JSON.stringify(spec || null); if (key === this.key) return; this.key = key; this.spec = spec;
+    if (!spec) { this.ch = null; return; }
+    this.ch = [0, 1].map(() => [new Biquad('hp', spec.hp, 0.6), spec.ls ? new Biquad('ls', 150, 0.7, spec.ls) : null, new Biquad('pk', spec.pk[0], 0.8, spec.pk[1]), spec.hs ? new Biquad('hs', 7500, 0.7, spec.hs) : null].filter(Boolean));
+    this.low = [new Biquad('hp', 38), new Biquad('lp', 130), new Biquad('lp', 130)];
+    this.har = [new Biquad('hp', 110), new Biquad('hp', 110), new Biquad('lp', 700)];
+    this.env = 0; this.lim = new Limiter(); this.fresh = true;
+  }
+  // 换设定时用 20ms 淡过去，不会“啪”一声
+  run(planes) {
+    const spec = this.spec; if (!spec) return planes;
+    const N = planes[0].length, dry = this.fresh ? planes.map((p) => p.slice()) : null;
+    const lo = new Float32Array(N); for (let i = 0; i < N; i++) lo[i] = (planes[0][i] + planes[1][i]) * 0.5;
+    for (const f of this.low) f.run(lo);
+    // 泛音：先除以音量包络（固定大小）再产生 2、3、4 倍频，最后乘回来 → 大小声都一样自然
+    const at = 1 - Math.exp(-1 / 96), re = 1 - Math.exp(-1 / 1900); let env = this.env;
+    for (let i = 0; i < N; i++) {
+      const a = Math.abs(lo[i]); env += (a - env) * (a > env ? at : re);
+      if (env < 1e-4) { lo[i] = 0; continue; }
+      const u = Math.max(-1, Math.min(1, lo[i] / (env * 1.15))), u2 = u * u;
+      lo[i] = env * (0.75 * (2 * u2 - 1) + 0.65 * (4 * u2 - 3) * u + 0.4 * (8 * u2 * u2 - 8 * u2 + 1));
+    }
+    this.env = env < 1e-9 ? 0 : env;
+    for (const f of this.har) f.run(lo);
+    const out = [0, 1].map((c) => { const p = planes[c].slice(); for (const f of this.ch[c]) f.run(p); for (let i = 0; i < N; i++) p[i] += lo[i] * spec.vb; return p; });
+    this.lim.run(out);
+    if (dry) { this.fresh = false; for (let c = 0; c < 2; c++) for (let i = 0; i < N; i++) { const w = i / N; out[c][i] = dry[c][i] * (1 - w) + out[c][i] * w; } }
+    return out;
+  }
+}
+
 // ===== player.js =====
 // SoundMesh 3 播放器：把控制端送来的每一段声音，排在“控制端时间 ts + 缓冲 + 这台的延迟”那个确切的采样点播放。
 // 经验：
 // 1. 声卡时间↔时钟的对应关系用 3 秒中位数（一次离谱读数不会让整台设备跳 10 多 ms）。
 // 2. 设备自己的延迟改了、或卡顿后偏差 > 3ms：直接跳到正确位置（以前每秒只追 1–3ms，要十几秒才对齐）。
-// 3. 音质：平常每个采样点原样播放（没有重采样、没有压限）；两边时钟快慢差累积到 1.5 个采样点时，
+// 3. 音质：选“原声”时每个采样点原样播放（没有重采样、没有压限）；两边时钟快慢差累积到 1.5 个采样点时，
 //    只在这一段“最安静”的地方加/减 1 个采样点并做 0.7ms 的交叉淡化，其他采样点一个都不动。
+
 
 class Player {
   constructor(clock) {
@@ -3332,6 +3439,7 @@ class Player {
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
     this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination);
+    this.tone = new Tone();
     this.vol = 1; this.D = 0; this.ld = 300;
     this.stats = { got: 0, late: 0, resyncs: 0, conceals: 0, err: null };
     this.cursor = null; this.ema = 0; this.lastJump = 0; this.prevD = null;
@@ -3351,7 +3459,8 @@ class Player {
       setInterval(() => this.node.port.postMessage({ stats: 1 }), 1000);
     }
   }
-  setPlan({ D, vol, ld }) {
+  setPlan({ D, vol, ld, tone }) {
+    if (tone !== undefined) this.tone.set(tone);
     if (Number.isFinite(D)) this.D = D;
     if (Number.isFinite(ld)) this.ld = ld;
     if (Number.isFinite(vol) && vol !== this.vol) { this.vol = vol; this.out.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.03); }
@@ -3398,6 +3507,7 @@ class Player {
   push(ts, planes) {
     if (!this.node || !this.clock.synced) return;
     this.stats.got++;
+    planes = this.tone.run(planes); // 饱满音效（没有延迟）；选“原声”或校准时原样通过
     const sr = 48000, N = planes[0].length;
     const expF = Math.round(this.clockToCtx(ts + this.ld + this.D) * sr);
     const minF = Math.round((this.ctx.currentTime + 0.012) * sr);
@@ -4670,6 +4780,7 @@ const lyrics = {
 
 
 
+
 const VER = 3;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -4729,7 +4840,7 @@ const host = {
     $('#qrBigCode').textContent = code;
     const showQr = () => ($('#qrBig').hidden = false);
     $('#qrBtn').onclick = showQr; $('#qr').onclick = showQr; $('#qrBig').onclick = () => ($('#qrBig').hidden = true);
-    this.settings = { selfOn: true, distComp: true, autoLevel: true, mode: 'room', ...store.get('sm2-settings', {}) };
+    this.settings = { selfOn: true, distComp: true, autoLevel: true, tone: 1, mode: 'room', ...store.get('sm2-settings', {}) };
     $('#selfOn').checked = this.settings.selfOn; $('#distComp').checked = this.settings.distComp; $('#autoLevel').checked = this.settings.autoLevel;
     // 这台电脑自己也是一台喇叭
     this.selfPlayer = new Player({ now: hostNow, synced: true });
@@ -4743,6 +4854,7 @@ const host = {
     this.link.addEventListener('msg', (e) => this.onMsg(e.detail.client, e.detail.msg));
     this.link.addEventListener('bin', (e) => this.onBin(e.detail.client, e.detail.data));
     this.link.addEventListener('gone', (e) => { const c = e.detail; for (const d of this.devs.values()) if (d.client === c) d.client = null; this.render(); });
+    this.loud = new Loudness();
     this.cap = new Capture(hostNow, (ts, L, R) => this.onChunk(ts, L, R));
     this.cap.onStop = () => this.renderSource();
     window.addEventListener('message', (e) => { const d = e.data; if (e.source === window && d?.__soundmesh === 'tabStream' && d.id) this.share(() => this.cap.startTab(d.id, d.title)); });
@@ -4856,13 +4968,23 @@ const host = {
     return (c.side > 0 ? ux > 0.1 : ux < -0.1) ? c.k : 0; // 比较响的那一边整边一起调小，左右能量刚好相等
   },
   // 最后的增益：手动音量 × 距离/实测平衡 × 左右置中
-  gainOf(d) { return d.vol * 10 ** ((this.autoDb(d) + this.centreDb(d)) / 20); },
+  gainOf(d) { return d.vol * 10 ** (this.levelDb(d) / 20); },
+  // 低音主力：最有力的那台（电脑 > 平板 > 手机）；同类型里选被调小最少的
+  mainDev() {
+    const rank = { computer: 2, tablet: 1, phone: 0 };
+    return this.active().filter((d) => d.vol > 0).sort((a, b) => (rank[b.type] ?? 2) - (rank[a.type] ?? 2) || this.autoDb(b) - this.autoDb(a))[0] || null;
+  },
+  // 自动调整的分贝。开了音效时，主力最多只调小几 dB：以前会把电脑压到跟最小声的手机一样，整体就没力了
+  levelDb(d, c) {
+    const a = this.autoDb(d) + this.centreDb(d, c);
+    return this.settings.tone && this.mainDev() === d ? Math.max(this.settings.tone === 2 ? -2 : -4, a) : a;
+  },
   centreTxt() {
     const c = this.centre(); if (!c) return '';
     if (c.oneSide) return '⚠️ 设备全在同一边，声音只能从那边来：把一台放到另一边';
     // 调整后的声音中心（能量加权方向）
     let sx = 0, sy = 0;
-    for (const x of this.active()) { const dist = this.distOf(x), g2 = 10 ** ((this.autoDb(x) + this.centreDb(x, c)) / 10); sx += g2 * x.x / dist; sy += g2 * x.y / dist; }
+    for (const x of this.active()) { const dist = this.distOf(x), g2 = 10 ** (this.levelDb(x, c) / 10); sx += g2 * x.x / dist; sy += g2 * x.y / dist; }
     const deg = Math.round((Math.atan2(sx, -sy) * 180) / Math.PI);
     return Math.abs(deg) <= 5 ? '🎯 声音中心：正前方' : `🎯 声音中心：偏${deg > 0 ? '右' : '左'} ${Math.abs(deg)}°`;
   },
@@ -4873,7 +4995,7 @@ const host = {
     const set = [...this.devs.values()].filter((x) => x.lvlSet), top = Math.max(...set.map((x) => x.lvl));
     for (const x of set) { x.lvl = Math.round(Math.max(-30, x.lvl - top) * 10) / 10; this.save(x); }
   },
-  planOf(d) { return { D: r2(d.trim + this.distDelay(d)), vol: Math.round(this.gainOf(d) * 1e4) / 1e4, ld: this.ld }; },
+  planOf(d) { return { D: r2(d.trim + this.distDelay(d)), vol: Math.round(this.gainOf(d) * 1e4) / 1e4, ld: this.ld, tone: this.calGen ? null : toneSpec(d.type, this.mainDev() === d, this.settings.tone) }; },
   // 你“听到”的声音比电脑抓到的晚多少（ms）：缓冲 + 这台的延迟 + 这台实际出声的延迟（喇叭/蓝牙/距离）。
   // 校准过的设备用校准时麦克风实际量到的（最准）；没校准的用到你的距离估算。取在线设备的中位数。歌词用它对齐声音。
   extraLat(d) { return d.calibrated && Number.isFinite(d.lat) ? d.lat : (this.distOf(d) / 343) * 1000; },
@@ -4909,7 +5031,8 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
     if (this.calGen) return; // 校准中：由校准串流接管
     lyrics.level(ts, L);
     lyrics.feed(ts, L, R); // 歌词“听歌对位置”：只复制一份去听，不改声音
-    const pair = [L, R];
+    // 视频太小声：整体加大（对每台都一样，不影响同步）
+    const pair = this.settings.tone ? this.loud.run([L, R], this.settings.tone === 2 ? 12 : 8) : [L, R];
     this.dispatch(ts, () => pair);
   },
   // 送一段声音给每台在线设备。planesFor(d) 回传这台要播的 [左, 右]（平常大家一样；校准时每台不同）
@@ -4952,6 +5075,7 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
     const gen = { next: hostNow() - 20, byDid: {}, codes: Object.fromEntries(devs.map((d, i) => [d.did, makeCode(i, 48000)])) };
     gen.set = (sc) => { gen.byDid = {}; for (const c of sc) (gen.byDid[c.did] ||= []).push(c.ts); };
     this.calGen = gen;
+    this.publish(); // 校准时每台都关掉音效，量到的才是喇叭本身
     const emit = (ts) => this.dispatch(ts, (d) => {
       const L = new Float32Array(960), code = gen.codes[d.did];
       if (code) for (const c0 of gen.byDid[d.did] || []) {
@@ -4964,7 +5088,7 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
     // 提前 400ms 送出：电脑偶尔卡一下也不会断音
     gen.timer = setInterval(() => { let k = 0; while (this.calGen === gen && gen.next <= hostNow() + 400 && k++ < 40) { emit(gen.next); gen.next += 20; } }, 10);
   },
-  calStreamStop() { if (this.calGen) { clearInterval(this.calGen.timer); this.calGen = null; this.calEndAt = Date.now(); this.lagHist = []; } },
+  calStreamStop() { if (this.calGen) { clearInterval(this.calGen.timer); this.calGen = null; this.calEndAt = Date.now(); this.lagHist = []; this.publish(); } },
   async waitFor(did, ms) { return new Promise((res) => { const t = setTimeout(() => { delete this.waiters[did]; res(null); }, ms); (this.waiters ||= {})[did] = (m) => { clearTimeout(t); delete this.waiters[did]; res(m); }; }); },
   async openMic(micId) {
     if (micId === 'self') { const rec = new MicRecorder(this.selfPlayer.ctx, hostNow); await rec.start(); return { rec }; }
@@ -5176,6 +5300,9 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
     $('#distComp').onchange = (e) => { this.settings.distComp = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     $('#calBtn').onclick = () => this.calibrate();
     $('#lvlBtn').onclick = () => this.calibrate({ levelOnly: true });
+    const showTone = () => { for (const b of $('#toneSeg').children) b.classList.toggle('on', Number(b.dataset.v) === this.settings.tone); };
+    $('#toneSeg').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; this.settings.tone = Number(b.dataset.v); if (!this.settings.tone) this.loud = new Loudness(); store.set('sm2-settings', this.settings); showTone(); this.publish(); };
+    showTone();
     $('#autoLevel').onchange = (e) => { this.settings.autoLevel = e.target.checked; store.set('sm2-settings', this.settings); this.publish(); };
     const setMode = (m) => { this.settings.mode = m; store.set('sm2-settings', this.settings); $('#modeRoom').classList.toggle('on', m === 'room'); $('#modeDesk').classList.toggle('on', m === 'desk'); this.canvas.fit(); this.canvas.draw(); };
     $('#modeRoom').onclick = () => setMode('room'); $('#modeDesk').onclick = () => setMode('desk');
@@ -5219,6 +5346,7 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
     if (!$('#hostView') || $('#hostView').hidden) return;
     this.renderConn();
     $('#ldInfo').textContent = `缓冲 ${this.ld} ms${this.ldWhy && Date.now() - (this.ldAt || 0) < 20000 ? `（刚因为${this.ldWhy}加大）` : ''}`;
+    { const m = this.mainDev(); $('#toneInfo').textContent = this.settings.tone && m ? `低音主力：${m.name}${this.cap?.running && this.loud.db > 0.5 ? ` · 太小声，已加大 ${this.loud.db.toFixed(0)} dB` : ''}` : ''; }
     if (this.cap?.running) $('#level').style.width = Math.min(100, (this.cap.rms || 0) * 400) + '%';
     const mics = [['self', '这台电脑的麦克风']].concat([...this.devs.values()].filter((d) => d.did !== 'self' && this.online(d)).map((d) => [d.did, `${d.name} 的麦克风`]));
     const sel = $('#calMic'), cur = sel.value;
@@ -5242,7 +5370,7 @@ shareSong(o) { this.lySong = o; this.tellAll({ t: 'song', ...o }); },
         <div class="top"><span class="dot ${ready ? 'on' : on ? 'warn' : ''}"></span><button class="typebtn" data-k="type" title="点一下更改类型（手机/平板/电脑）">${TYPE[d.type] || '❔'}</button><span class="name">${esc(d.name)}</span>${chips.join('')}</div>
         <div class="muted small">${net}延迟 ${p.D} ms${d.calibrated ? '（已校准）' : this.settings.distComp ? '（按位置估算）' : ''}</div>
         <div class="ctl"><span>音量</span><input type="range" min="0" max="100" value="${Math.round(d.vol * 100)}" data-k="vol"><span>${Math.round(d.vol * 100)}%</span>
-          ${this.settings.autoLevel ? `<span class="muted" title="自动平衡音量：${d.lvlSet ? '校准时在你的位置实际量到的' : '按离你的距离估算'}">自动</span><span class="muted">${(() => { const a = this.autoDb(d) + this.centreDb(d); return a > -0.05 ? '0 dB' : a.toFixed(1) + ' dB'; })()}${d.lvlSet ? ' ✓' : ''}</span>` : ''}
+          ${this.settings.autoLevel ? `<span class="muted" title="自动平衡音量：${d.lvlSet ? '校准时在你的位置实际量到的' : '按离你的距离估算'}">自动</span><span class="muted">${(() => { const a = this.levelDb(d); return a > -0.05 ? '0 dB' : a.toFixed(1) + ' dB'; })()}${d.lvlSet ? ' ✓' : ''}</span>` : ''}
           <span>微调</span><span><input type="number" step="0.1" min="0" max="1000" value="${d.trim}" data-k="trim"> ms</span>
           <span class="acts"><button data-k="beep">🔔 响一下</button>${d.did !== 'self' && !on ? '<button data-k="forget">移除</button>' : ''}</span></div></div>`;
     }).join('');

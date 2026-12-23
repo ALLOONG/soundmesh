@@ -4,7 +4,7 @@ VEN = pathlib.Path(__file__).parent / 'vendor'
 import datetime
 BUILD = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%m-%d %H:%M')
 js = [f"const BUILD = '{BUILD}';"]
-for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'player.js', 'capture.js', 'net.js', 'lyricfmt.js', 'stage.js', 'lyrics.js', 'app.js']:
+for f in ['fft.js', 'calib.js', 'clock.js', 'worklet.js', 'sound.js', 'player.js', 'capture.js', 'net.js', 'lyricfmt.js', 'stage.js', 'lyrics.js', 'app.js']:
     t = (src / f).read_text()
     t = re.sub(r'^import .*?;\s*$', '', t, flags=re.M)
     t = re.sub(r'^export ', '', t, flags=re.M)
